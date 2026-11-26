@@ -1,0 +1,141 @@
+{
+  "data": "REAL - EPA AirData hourly, site 48-201-1039 Deer Park TX, 2024",
+  "hours_with_benzene": 7108,
+  "hours_scored": 6952,
+  "spike_rate": 0.324,
+  "folds": [
+    {
+      "quarter": 1,
+      "spike_threshold_ppb": 1.189,
+      "test_hours": 1826,
+      "spike_rate": 0.352,
+      "AI_ROC_AUC": 0.688,
+      "AI_PR_AUC": 0.572,
+      "persistence_ROC_AUC": 0.749
+    },
+    {
+      "quarter": 2,
+      "spike_threshold_ppb": 1.294,
+      "test_hours": 1812,
+      "spike_rate": 0.219,
+      "AI_ROC_AUC": 0.724,
+      "AI_PR_AUC": 0.463,
+      "persistence_ROC_AUC": 0.779
+    },
+    {
+      "quarter": 3,
+      "spike_threshold_ppb": 1.256,
+      "test_hours": 1686,
+      "spike_rate": 0.271,
+      "AI_ROC_AUC": 0.602,
+      "AI_PR_AUC": 0.43,
+      "persistence_ROC_AUC": 0.619
+    },
+    {
+      "quarter": 4,
+      "spike_threshold_ppb": 1.042,
+      "test_hours": 1628,
+      "spike_rate": 0.466,
+      "AI_ROC_AUC": 0.701,
+      "AI_PR_AUC": 0.65,
+      "persistence_ROC_AUC": 0.711
+    }
+  ],
+  "any_spike_within_24h": {
+    "AI (gradient boosting)": {
+      "ROC_AUC": 0.69,
+      "PR_AUC": 0.547,
+      "recall_at_5pct_false_alarms": 0.243
+    },
+    "baseline: benzene now": {
+      "ROC_AUC": 0.718,
+      "PR_AUC": 0.586,
+      "recall_at_5pct_false_alarms": 0.259
+    },
+    "baseline: max benzene last 24 h": {
+      "ROC_AUC": 0.692,
+      "PR_AUC": 0.513,
+      "recall_at_5pct_false_alarms": 0.159
+    }
+  },
+  "spike_onsets": {
+    "count": 63,
+    "warned_1_to_24h_before": 22,
+    "share_warned": 0.349,
+    "median_lead_hours": 16.0
+  },
+  "new_episode_warning": {
+    "3h": {
+      "quiet_hours_scored": 5997,
+      "new_episode_rate": 0.041,
+      "AI": {
+        "ROC_AUC": 0.861,
+        "PR_AUC": 0.272,
+        "recall_at_5pct_false_alarms": 0.48
+      },
+      "baseline: benzene now": {
+        "ROC_AUC": 0.826,
+        "PR_AUC": 0.249,
+        "recall_at_5pct_false_alarms": 0.422
+      }
+    },
+    "6h": {
+      "quiet_hours_scored": 5968,
+      "new_episode_rate": 0.079,
+      "AI": {
+        "ROC_AUC": 0.825,
+        "PR_AUC": 0.338,
+        "recall_at_5pct_false_alarms": 0.393
+      },
+      "baseline: benzene now": {
+        "ROC_AUC": 0.766,
+        "PR_AUC": 0.288,
+        "recall_at_5pct_false_alarms": 0.317
+      }
+    },
+    "12h": {
+      "quiet_hours_scored": 5985,
+      "new_episode_rate": 0.157,
+      "AI": {
+        "ROC_AUC": 0.756,
+        "PR_AUC": 0.389,
+        "recall_at_5pct_false_alarms": 0.272
+      },
+      "baseline: benzene now": {
+        "ROC_AUC": 0.7,
+        "PR_AUC": 0.332,
+        "recall_at_5pct_false_alarms": 0.204
+      }
+    }
+  },
+  "forecast_6h_MAE_ppb": {
+    "AI": 0.2219,
+    "persistence": 0.3275,
+    "same_hour_yesterday": 0.3058
+  },
+  "fingerprint": {
+    "spike_threshold_ppb_whole_year": 1.189,
+    "wind_sector_share_all_hours": {
+      "SE-S": 0.292,
+      "E-SE": 0.223,
+      "NE-E": 0.117,
+      "S-SW": 0.104,
+      "N-NE": 0.102,
+      "NW-N": 0.081,
+      "SW-W": 0.044,
+      "W-NW": 0.038
+    },
+    "wind_sector_share_spike_hours": {
+      "N-NE": 0.402,
+      "NE-E": 0.264,
+      "NW-N": 0.101,
+      "E-SE": 0.087,
+      "W-NW": 0.051,
+      "SE-S": 0.039,
+      "SW-W": 0.037,
+      "S-SW": 0.02
+    },
+    "benzene_toluene_ratio_median_normal": 0.68,
+    "benzene_toluene_ratio_median_spikes": 2.26
+  }
+}

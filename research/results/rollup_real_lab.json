@@ -1,0 +1,87 @@
+{
+  "data": "REAL - Valverde et al. 2026, J. Hazard. Mater. 514:142572, 7 two-component tests",
+  "tests": [
+    {
+      "test": 1,
+      "weak_peak_out_over_in": 1.57,
+      "yellow_first_breakthrough_min": 89.0,
+      "rollup_start_min": 115.0,
+      "warning_lead_min": 26.0,
+      "warning_lead_share_of_time_to_rollup": 0.23,
+      "rollup_end_min": 313.0,
+      "strong_compound_50pct_breakthrough_min": 294.0
+    },
+    {
+      "test": 2,
+      "weak_peak_out_over_in": 1.6,
+      "yellow_first_breakthrough_min": 108.0,
+      "rollup_start_min": 143.0,
+      "warning_lead_min": 35.0,
+      "warning_lead_share_of_time_to_rollup": 0.24,
+      "rollup_end_min": 395.0,
+      "strong_compound_50pct_breakthrough_min": 325.0
+    },
+    {
+      "test": 3,
+      "weak_peak_out_over_in": 1.5,
+      "yellow_first_breakthrough_min": 63.0,
+      "rollup_start_min": 69.0,
+      "warning_lead_min": 6.0,
+      "warning_lead_share_of_time_to_rollup": 0.09,
+      "rollup_end_min": 191.0,
+      "strong_compound_50pct_breakthrough_min": 184.0
+    },
+    {
+      "test": 4,
+      "weak_peak_out_over_in": 1.55,
+      "yellow_first_breakthrough_min": 69.0,
+      "rollup_start_min": 78.0,
+      "warning_lead_min": 9.0,
+      "warning_lead_share_of_time_to_rollup": 0.12,
+      "rollup_end_min": 191.0,
+      "strong_compound_50pct_breakthrough_min": 182.0
+    },
+    {
+      "test": 5,
+      "weak_peak_out_over_in": 1.2,
+      "yellow_first_breakthrough_min": 71.0,
+      "rollup_start_min": 88.0,
+      "warning_lead_min": 17.0,
+      "warning_lead_share_of_time_to_rollup": 0.19,
+      "rollup_end_min": 444.0,
+      "strong_compound_50pct_breakthrough_min": 453.0
+    },
+    {
+      "test": 6,
+      "weak_peak_out_over_in": 1.37,
+      "yellow_first_breakthrough_min": 75.0,
+      "rollup_start_min": 107.0,
+      "warning_lead_min": 32.0,
+      "warning_lead_share_of_time_to_rollup": 0.3,
+      "rollup_end_min": 424.0,
+      "strong_compound_50pct_breakthrough_min": 399.0
+    },
+    {
+      "test": 7,
+      "weak_peak_out_over_in": 1.44,
+      "yellow_first_breakthrough_min": 102.0,
+      "rollup_start_min": 146.0,
+      "warning_lead_min": 44.0,
+      "warning_lead_share_of_time_to_rollup": 0.3,
+      "rollup_end_min": 441.0,
+      "strong_compound_50pct_breakthrough_min": 381.0
+    }
+  ],
+  "summary": {
+    "rollup_seen_in": "7 of 7 tests",
+    "weak_peak_out_over_in_range": [
+      1.2,
+      1.6
+    ],
+    "warning_lead_share_range": [
+      0.09,
+      0.3
+    ],
+    "warning_lead_share_median": 0.23
+  }
+}
