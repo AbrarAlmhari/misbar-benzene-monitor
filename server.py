@@ -23,7 +23,8 @@ from misbar_core.sim_live import LiveBed  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
-PORT = int(os.environ.get("MISBAR_PORT", "8000"))
+PORT = int(os.environ.get("MISBAR_PORT") or os.environ.get("PORT") or "8000")   # PORT: set by hosting platforms (Render)
+HOST = os.environ.get("MISBAR_HOST", "127.0.0.1")                                 # 0.0.0.0 when deployed
 SESSION_H = 12
 
 CITIES = ["الدمام", "الخبر", "الظهران", "القطيف", "الجبيل", "الأحساء", "رأس تنورة", "بقيق", "حفر الباطن", "أخرى"]
@@ -660,6 +661,9 @@ class H(BaseHTTPRequestHandler):
                         body = json.loads(self.rfile.read(n) or b"{}")
                     except Exception:
                         return self.send_json(400, {"error": "JSON غير صالح"})
+            if p.path == "/api/chat" or p.path.startswith("/api/chat/"):   # مساعد مِسبار (misbar_chat/)
+                from misbar_chat import routes as chat
+                return chat.handle(self, method, p.path, parse_qs(p.query), body, user_from(self), api, ApiError)
             try:
                 u = user_from(self)
                 out = api(self, method, p.path, parse_qs(p.query), body, u)
@@ -694,7 +698,7 @@ class H(BaseHTTPRequestHandler):
 def main():
     db.conn()
     seed()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    srv = ThreadingHTTPServer((HOST, PORT), H)
     print(f"\nمِسبار يشتغل: http://127.0.0.1:{PORT}\nالحسابات التجريبية في data/demo_credentials.txt\nللإيقاف: Ctrl+C\n")
     try:
         srv.serve_forever()

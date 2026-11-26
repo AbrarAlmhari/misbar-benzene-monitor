@@ -1,0 +1,425 @@
+"""The chatbot's tools.
+
+Every tool is a thin wrapper over an EXISTING MISBAR route (/api/ai/*, /api/reports/*, /api/cases,
+/api/facilities). Tools run through the server's own `api()` dispatcher with the logged-in user, so
+permissions are exactly the same as in the web interface (a facility account gets 403 for other
+facilities, the warning notice stays ETMA/admin only, ...).
+
+Each tool returns three things:
+  full   the endpoint's JSON as-is (used for the cards and the PDFs, so numbers are never retyped)
+  llm    a trimmed copy for the model (large arrays removed to save tokens)
+  card   optional structured block the chat UI renders (report, notice, causes, ...)
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from . import knowledge
+
+OPS = ("admin", "etma", "auditor")
+SECTORS = ["N-NE", "NE-E", "E-SE", "SE-S", "S-SW", "SW-W", "W-NW", "NW-N"]
+SRC_KNOWLEDGE = "knowledge"
+
+
+class ToolError(Exception):
+    pass
+
+
+@dataclass
+class Ctx:
+    """What a tool needs to call MISBAR as the current user."""
+    api: Callable            # server.api(h, method, path, qs, body, u)
+    api_error: type          # server.ApiError
+    h: Any                   # request handler (passed through, unused by GET routes)
+    user: dict
+    page_facility: int | None = None
+    page_case: int | None = None
+    station_at: str | None = None
+    _active: list | None = field(default=None, repr=False)
+
+    @property
+    def ops(self) -> bool:
+        return self.user["role"] in OPS
+
+    def get(self, path: str, **params) -> Any:
+        qs = {k: [str(v)] for k, v in params.items() if v is not None and v != ""}
+        try:
+            return self.api(self.h, "GET", path, qs, {}, self.user)
+        except self.api_error as e:
+            raise ToolError(e.msg)
+
+    def active_facilities(self) -> list[dict]:
+        if self._active is None:
+            self._active = [f for f in self.get("/api/facilities") if f.get("status") == "active"]
+        return self._active
+
+    def facility(self, args: dict, required: bool = True) -> int | None:
+        """Facility id from the question, else the open page, else the user's own, else the only active one."""
+        v = args.get("facility")
+        if v not in (None, "", 0):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                f = self._match_facility(str(v))
+                if f:
+                    return f
+                raise ToolError(f"ما لقيت منشأة باسم «{v}». استخدم list_facilities.")
+        if self.page_facility:
+            return self.page_facility
+        if self.user.get("facility_id"):
+            return self.user["facility_id"]
+        act = self.active_facilities()
+        if len(act) == 1:
+            return act[0]["id"]
+        if required:
+            raise ToolError("حدد المنشأة: فيه أكثر من منشأة. نادِ list_facilities واسأل المستخدم أي منشأة.")
+        return None
+
+    def _match_facility(self, text: str) -> int | None:
+        t = text.strip().lower()
+        for f in self.active_facilities():
+            if t in (f.get("code") or "").lower() or t in (f.get("name") or "").lower():
+                return f["id"]
+        return None
+
+
+# ------------------------------------------------------------------ trimming helpers
+def _r(x, n=4):
+    return round(x, n) if isinstance(x, float) else x
+
+
+def _yn(yn):
+    if not yn:
+        return None
+    fit = yn.get("fit") or {}
+    return {"status": yn.get("status"), "ratio_now": yn.get("ratio_now"), "hours_left": yn.get("hours_left"),
+            "hours_since_change": yn.get("hours_since_change"), "r2": fit.get("r2")}
+
+
+def _anoms(a, n=4):
+    return [{k: x.get(k) for k in ("type", "type_ar", "severity", "start", "end", "explain_ar")} for x in (a or [])[-n:]]
+
+
+def _hour(h):
+    if not h:
+        return None
+    return {k: _r(h.get(k)) for k in ("ts", "status", "hint", "b0", "b1", "t0", "t1", "rem_b", "rem_t", "z", "voc_mg")}
+
+
+def _downsample(rows, n=180):
+    if len(rows) <= n:
+        return rows
+    step = len(rows) / n
+    return [rows[int(i * step)] for i in range(n)]
+
+
+def _clean(obj, max_list=12):
+    """Generic: round floats, cut long lists, drop chart arrays."""
+    if isinstance(obj, dict):
+        return {k: _clean(v, max_list) for k, v in obj.items() if k not in ("chart_hourly", "series", "data", "window")}
+    if isinstance(obj, list):
+        return [_clean(v, max_list) for v in obj[:max_list]]
+    return _r(obj)
+
+
+# ------------------------------------------------------------------ tool implementations
+def t_facility_status(ctx, a):
+    fid = ctx.facility(a)
+    full = ctx.get("/api/ai/facility_snapshot", facility=fid)
+    llm = {"facility": full["facility"], "open_cases": full["open_cases"], "sources": full.get("sources", ["device_simulated"]),
+           "sensors": [{"sensor": s["sensor"], "status": s["status"], "status_ar": s["status_ar"], "reason_ar": s["reason_ar"],
+                        "time": s["time"], "maintenance": s["maintenance"], "last_carbon_change": s["last_change"],
+                        "last_hour": _hour(s["last_hour"]),
+                        "last_reading": s["last_reading"], "breakthrough_yoon_nelson": _yn(s["yn"]),
+                        "anomalies_last_24h": _anoms(s["anomalies"]), "inlet_vs_week_avg": s["inlet_vs_week"],
+                        "permit_voc_mg_m3": s["permit_voc_mg_m3"]} for s in full["sensors"]]}
+    llm["sources"] = ["device_simulated"]
+    return full, llm, None
+
+
+def t_analytics_report(ctx, a):
+    days = max(1, min(int(a.get("days") or 7), 30))
+    all_fac = ctx.ops and a.get("facility") in (None, "", 0) and a.get("all_facilities")
+    fid = None if all_fac else ctx.facility(a)
+    full = ctx.get("/api/ai/report", facility=fid, days=days)
+    llm = _clean({"days": days, "facilities": [
+        {"facility": f["facility"], "open_cases": f["open_cases"], "cases_recent": f["cases_recent"][:5],
+         "sensors": [{**{k: v for k, v in s.items() if k not in ("chart_hourly", "yn", "anomalies_now")},
+                      "breakthrough_yoon_nelson": _yn(s["yn"]), "anomalies_now": _anoms(s["anomalies_now"], 3)}
+                     for s in f["sensors"]]} for f in full["facilities"]], "sources": full["sources"]})
+    card_data = {"days": days, "facilities": [
+        {**f, "sensors": [{**s, "anomalies_now": _anoms(s["anomalies_now"], 3), "yn": _yn(s["yn"]),
+                           "chart_hourly": _downsample(s["chart_hourly"])} for s in f["sensors"]]}
+        for f in full["facilities"]], "sources": full["sources"]}
+    pdf = {"kind": "report", "args": {"facility": fid, "days": days}}
+    return full, llm, {"type": "report", "data": card_data, "pdf": pdf}
+
+
+def t_warning_notice_draft(ctx, a):
+    fid = ctx.facility(a)
+    full = ctx.get("/api/ai/notice_draft", facility=fid)
+    card = {"type": "notice", "data": full}
+    if full.get("needed"):
+        card["pdf"] = {"kind": "notice", "args": {"facility": fid}}
+    return full, _clean(full), card
+
+
+def t_root_cause(ctx, a):
+    fid = ctx.facility(a)
+    full = ctx.get("/api/ai/root_cause", facility=fid)
+    return full, _clean(full), {"type": "causes", "data": full}
+
+
+def t_explain_readings(ctx, a):
+    fid = ctx.facility(a)
+    full = ctx.get("/api/ai/interpret", facility=fid)
+    return full, _clean(full), None
+
+
+def t_risk_ranking(ctx, a):
+    if ctx.ops and a.get("facility") in (None, "", 0) and not ctx.page_facility:
+        full = ctx.get("/api/ai/prioritize")
+        rows = full["order"]
+    else:
+        fid = ctx.facility(a)
+        full = ctx.get("/api/ai/risk", facility=fid)
+        rows = [{"rank": i + 1, **x} for i, x in enumerate(full["ranking"])]
+    data = {"rows": rows, "method_ar": full.get("method_ar"), "sources": full.get("sources")}
+    return full, _clean(data, 20), {"type": "ranking", "data": data}
+
+
+def t_what_if(ctx, a):
+    fid = ctx.facility(a)
+    p = {k: a.get(k) for k in ("removal_drop_pct", "inlet_change_pct", "delay_h") if a.get(k) not in (None, "", 0)}
+    if not p:
+        raise ToolError("حدد تغيير واحد على الأقل: removal_drop_pct أو inlet_change_pct أو delay_h")
+    full = ctx.get("/api/ai/what_if", facility=fid, **p)
+    return full, _clean(full), {"type": "whatif", "data": {**full, "inputs": p}}
+
+
+def t_station_forecast(ctx, a):
+    at = a.get("at") or ctx.station_at
+    full = ctx.get("/api/ai/station", at=at)
+    llm = {k: full.get(k) for k in ("site", "station_time", "note_ar", "forecast", "truth_next_6h_max_ppb", "spike_threshold_ppb", "sources")}
+    llm["anomalies_7d"] = _anoms(full.get("anomalies_7d"), 5)
+    llm = _clean(llm)
+    card = {k: full.get(k) for k in ("site", "station_time", "forecast", "truth_next_6h_max_ppb", "spike_threshold_ppb", "sources")}
+    card["series"] = [{"t": s["t"], "b": s["benzene"]} for s in full.get("series", [])]
+    return full, llm, {"type": "forecast", "data": card}
+
+
+def t_station_what_if(ctx, a):
+    sector = a.get("sector")
+    if sector and sector not in SECTORS:
+        raise ToolError(f"الجهة لازم تكون وحدة من {SECTORS}")
+    ws = a.get("wind_speed")
+    if not sector and ws in (None, ""):
+        raise ToolError("حدد جهة الرياح (sector) أو سرعتها (wind_speed)")
+    full = ctx.get("/api/ai/station_what_if", at=a.get("at") or ctx.station_at, sector=sector, wind_speed=ws)
+    return full, _clean(full), {"type": "station_whatif", "data": full}
+
+
+def t_anomalies(ctx, a):
+    if a.get("source") == "station":
+        full = ctx.get("/api/ai/anomalies", source="station")
+    else:
+        full = ctx.get("/api/ai/anomalies", facility=ctx.facility(a))
+    return full, _clean(full, 8), None
+
+
+def t_facility_history(ctx, a):
+    full = ctx.get("/api/ai/history", facility=ctx.facility(a))
+    return full, _clean(full, 15), None
+
+
+def t_inspector_brief(ctx, a):
+    full = ctx.get("/api/ai/inspector_brief", facility=ctx.facility(a))
+    return full, _clean(full), {"type": "brief", "data": full}
+
+
+def t_model_card(ctx, a):
+    full = ctx.get("/api/ai/model_card")
+    fm, am, rp = full.get("forecast_metrics", {}), full.get("anomaly_metrics", {}), full.get("replay_2025", {})
+    llm = _clean({"forecast_2025_test": {k: fm.get(k) for k in ("new_episode_warning", "forecast_6h_MAE_ppb", "spike_threshold_ppb_from_2024")},
+                  "anomaly_test": {k: am.get(k) for k in ("per_type", "false_alarm_rate_on_real_2025_hours", "real_findings_without_injection", "baseline")},
+                  "replay_2025": {k: rp.get(k) for k in ("episodes", "episodes_warned_before_start", "median_lead_h", "false_warnings_per_week",
+                                                         "baseline_benzene_now_same_warning_time", "baseline_random_same_warning_time", "note")},
+                  "data_note": "تدريب على بيانات EPA 2024 واختبار على 2025 كاملة (محطة Deer Park). البيانات هواء خارجي، فما تثبت الدقة داخل مصنع.",
+                  "sources": ["epa_real", "model_epa_2024"]}, 10)
+    return full, llm, None
+
+
+def t_list_cases(ctx, a):
+    rows = ctx.get("/api/cases")
+    st = a.get("status") or "all"
+    if st == "open":
+        rows = [c for c in rows if c["status"] != "closed"]
+    elif st == "closed":
+        rows = [c for c in rows if c["status"] == "closed"]
+    keep = ("id", "code", "fname", "fcode", "scode", "level", "status", "opened_ts", "ack_ts", "action_ts", "closed_ts", "summary")
+    llm = {"count": len(rows), "cases": [{k: c.get(k) for k in keep} for c in rows[:15]], "sources": ["device_simulated"]}
+    return rows, llm, None
+
+
+def t_monthly_report(ctx, a):
+    fid = ctx.facility(a)
+    month = a.get("month") or ""
+    if month and not re.fullmatch(r"\d{4}-\d{2}", month):
+        raise ToolError("الشهر بصيغة YYYY-MM مثل 2026-01")
+    full = ctx.get("/api/reports/monthly", facility=fid, month=month)
+    if not full.get("facility"):
+        raise ToolError("المنشأة غير موجودة")
+    llm = _clean({"month": full["month"], "facility": {k: full["facility"].get(k) for k in ("id", "code", "name", "regulator")},
+                  "sensors": full["sensors"], "sources": ["device_simulated"],
+                  "note": "agg: n=دورات، g/y/r/i/m = عدد الدورات أخضر/أصفر/أحمر أو طوارئ/غير حاسم/صيانة، b0/b1 و t0/t1 متوسطات ppb قبل/بعد"})
+    full["sources"] = ["device_simulated"]
+    return full, llm, {"type": "monthly", "data": full, "pdf": {"kind": "monthly", "args": {"facility": fid, "month": full["month"]}}}
+
+
+def _case_id(ctx, a) -> int:
+    v = a.get("case") or ctx.page_case
+    if v in (None, ""):
+        raise ToolError("حدد رقم البلاغ (مثل C-0001). نادِ list_cases.")
+    s = str(v).strip().upper()
+    if s.isdigit():
+        return int(s)
+    for c in ctx.get("/api/cases"):
+        if c["code"].upper() == s:
+            return c["id"]
+    raise ToolError(f"ما لقيت البلاغ {v}")
+
+
+def t_incident_report(ctx, a):
+    cid = _case_id(ctx, a)
+    full = ctx.get(f"/api/reports/incident/{cid}")
+    llm = _clean({k: v for k, v in full.items() if k not in ("window",)}, 20)
+    llm["first_hours"] = [_clean(w) for w in full.get("window", [])[:6]]
+    llm["sources"] = ["device_simulated"]
+    data = {**full, "window": full.get("window", [])[:72], "sources": ["device_simulated"]}
+    return full, llm, {"type": "incident", "data": data, "pdf": {"kind": "incident", "args": {"case": cid}},
+                       "link": {"href": f"#incident-{cid}", "label": "فتح تقرير الحادثة في المنصة"}}
+
+
+def t_search_knowledge(ctx, a):
+    q = (a.get("query") or "").strip()
+    if not q:
+        raise ToolError("اكتب كلمات البحث")
+    res = knowledge.search(q)
+    res["sources"] = [SRC_KNOWLEDGE]
+    card = {"type": "knowledge", "data": {"files": sorted({r["file"] for r in res["results"]})}} if res["results"] else None
+    return res, res, card
+
+
+def t_list_facilities(ctx, a):
+    rows = ctx.get("/api/facilities")
+    keep = ("id", "code", "name", "city", "ftype", "status", "worst", "open_cases")
+    llm = {"facilities": [{k: f.get(k) for k in keep} for f in rows], "sources": ["device_simulated"]}
+    return rows, llm, None
+
+
+# ------------------------------------------------------------------ registry
+_FAC = {"type": ["integer", "string"], "description": "رقم المنشأة أو رمزها (F-0001). اتركه فاضي لمنشأة المستخدم أو المنشأة المفتوحة في الصفحة."}
+
+SPECS = [
+    ("facility_status", t_facility_status, None,
+     "حالة أجهزة المنشأة الحين: الحكم (أخضر/أصفر/أحمر…) والسبب، آخر ساعة (البنزين قبل/بعد، الإزالة، z، المدخنة)، اختراق الكربون وYoon–Nelson، الحالات غير الطبيعية، البلاغات المفتوحة.",
+     {"facility": _FAC}, []),
+    ("analytics_report", t_analytics_report, None,
+     "تقرير تحليلي لفترة (افتراضي 7 أيام): ساعات كل حالة، متوسط وأقل إزالة للبنزين، أعلى VOC في المدخنة، اختراق الكربون، الحالات غير الطبيعية، البلاغات. يطلع بطاقة تقرير قابلة للتحميل PDF.",
+     {"facility": _FAC, "days": {"type": "integer", "minimum": 1, "maximum": 30},
+      "all_facilities": {"type": "boolean", "description": "ETMA/المدير فقط: تقرير لكل المنشآت المفعلة"}}, []),
+    ("warning_notice_draft", t_warning_notice_draft, ("etma", "admin"),
+     "مسودة إشعار تحذيري للمنشأة (لمراجعة ETMA، ما تنرسل). فيها المخالفة والأدلة والإجراءات المطلوبة والمهل. قابلة للتحميل PDF.",
+     {"facility": _FAC}, []),
+    ("root_cause", t_root_cause, None,
+     "تحليل السبب المحتمل لحالة الجهاز (Roll-up، تشبع، تحويل، حمل عالي، مشكلة حساس، بيانات ناقصة…) بدرجة ثقة وأدلة بأرقام، مع التوصيات من القائمة الثابتة.",
+     {"facility": _FAC}, []),
+    ("explain_readings", t_explain_readings, None,
+     "شرح معنى كل رقم في بطاقة الجهاز (الإزالة، z، المدخنة mg/m³، نسبة الاختراق، ساعات Yoon–Nelson) بقيمها الحالية.",
+     {"facility": _FAC}, []),
+    ("risk_ranking", t_risk_ranking, None,
+     "درجة الخطر من 100 مع أجزائها. لـ ETMA بدون منشأة محددة: ترتيب أولويات التفتيش لكل المنشآت.",
+     {"facility": _FAC}, []),
+    ("what_if", t_what_if, None,
+     "ماذا لو على الجهاز (تقدير بنفس معادلات المحرك، مو قياس): نزول كفاءة الإزالة %، تغير الحمل الداخل %، أو تأخير تبديل الكربون بالساعات.",
+     {"facility": _FAC, "removal_drop_pct": {"type": "number", "description": "مثال 20 يعني الكفاءة تنزل 20%"},
+      "inlet_change_pct": {"type": "number", "description": "مثال 50 يعني الحمل يزيد 50%، و-30 ينقص"},
+      "delay_h": {"type": "number", "description": "ساعات تأخير تبديل الكربون، مثال 24"}}, []),
+    ("station_forecast", t_station_forecast, None,
+     "توقع الذكاء الاصطناعي على بيانات EPA الحقيقية (محطة Deer Park 2025): احتمال ارتفاع البنزين خلال 3/6/12 ساعة، البنزين المتوقع بعد 6 ساعات، الأسباب، واللي صار فعلًا بعدها.",
+     {"at": {"type": "string", "description": "ساعة في 2025 بصيغة 2025-03-01T03:00:00. فاضي = ساعة العرض"}}, []),
+    ("station_what_if", t_station_what_if, None,
+     "ماذا لو تغيرت الرياح عند محطة الرصد: يعيد تشغيل نموذج التوقع بجهة رياح أو سرعة مختلفة.",
+     {"sector": {"type": "string", "enum": SECTORS}, "wind_speed": {"type": "number", "description": "m/s، مثال 0.5 للرياح الهادئة"},
+      "at": {"type": "string"}}, []),
+    ("anomalies", t_anomalies, None,
+     "الحالات غير الطبيعية (قفزة، ارتفاع تدريجي، قراءة متجمدة، نسبة غير معتادة، بيانات ناقصة) على جهاز المنشأة أو محطة الرصد.",
+     {"facility": _FAC, "source": {"type": "string", "enum": ["device", "station"]}}, []),
+    ("facility_history", t_facility_history, None,
+     "سجل المنشأة: البلاغات (ساعات التأكيد والإجراء والإغلاق، التصعيد)، تبديلات الكربون، الإنذارات المبكرة المرسلة.",
+     {"facility": _FAC}, []),
+    ("inspector_brief", t_inspector_brief, OPS,
+     "ملخص تحضيري لزيارة تفتيشية: الحالة الحين، أهم المخاطر، السجل، البلاغات المفتوحة، وقائمة فحص.",
+     {"facility": _FAC}, []),
+    ("model_card", t_model_card, None,
+     "أرقام اختبار الذكاء الاصطناعي (ROC-AUC، إعادة 2025 ساعة بساعة، اكتشاف الحالات غير الطبيعية) لأسئلة مثل: كم دقة النموذج؟ كيف اختبرتوه؟",
+     {}, []),
+    ("list_cases", t_list_cases, None,
+     "قائمة البلاغات (المفتوحة أو المغلقة أو الكل) مع رمز البلاغ وحالته وأوقاته.",
+     {"status": {"type": "string", "enum": ["open", "closed", "all"]}}, []),
+    ("monthly_report", t_monthly_report, None,
+     "التقرير الشهري للمنشأة (نفس تقرير صفحة التقارير): نسب الحالات، متوسطات البنزين والتولوين، البلاغات، تبديلات الكربون. قابل للتحميل PDF.",
+     {"facility": _FAC, "month": {"type": "string", "description": "YYYY-MM، فاضي = آخر شهر فيه قراءات"}}, []),
+    ("incident_report", t_incident_report, None,
+     "تقرير حادثة انبعاثات لبلاغ (للجهة الرقابية): بيانات المنشأة، أعلى فرق بنزين، القراءات، الإجراءات. قابل للتحميل PDF.",
+     {"case": {"type": ["integer", "string"], "description": "رقم البلاغ أو رمزه مثل C-0001"}}, []),
+    ("search_knowledge", t_search_knowledge, None,
+     "بحث في مكتبة مراجع مِسبار (أوراق بحثية، أنظمة، معلومات المشروع والفريق والتكلفة): للأسئلة العلمية والصحية والتنظيمية وأسئلة عن المشروع نفسه.",
+     {"query": {"type": "string", "description": "كلمات البحث بالعربي أو الإنجليزي"}}, ["query"]),
+    ("list_facilities", t_list_facilities, None,
+     "قائمة المنشآت اللي يقدر المستخدم يشوفها (الرقم، الرمز، الاسم، الحالة، أسوأ حالة جهاز، البلاغات المفتوحة).",
+     {}, []),
+]
+
+TOOLS = {name: {"fn": fn, "roles": roles, "desc": desc, "props": props, "req": req}
+         for name, fn, roles, desc, props, req in SPECS}
+
+
+def allowed(name: str, role: str) -> bool:
+    t = TOOLS.get(name)
+    return bool(t) and (t["roles"] is None or role in t["roles"])
+
+
+def schemas(role: str) -> list[dict]:
+    out = []
+    for name, t in TOOLS.items():
+        if not allowed(name, role):
+            continue
+        out.append({"type": "function", "function": {
+            "name": name, "description": t["desc"],
+            "parameters": {"type": "object", "properties": t["props"], "required": t["req"]}}})
+    return out
+
+
+def run(ctx: Ctx, name: str, args: dict) -> dict:
+    """-> {"ok": bool, "llm": <json for the model>, "card": {...}|None, "sources": [...]}"""
+    if not allowed(name, ctx.user["role"]):
+        return {"ok": False, "llm": {"error": "هذي الأداة غير متاحة لدور المستخدم."}, "card": None, "sources": []}
+    try:
+        full, llm, card = TOOLS[name]["fn"](ctx, args or {})
+    except ToolError as e:
+        return {"ok": False, "llm": {"error": str(e)}, "card": None, "sources": []}
+    except (ValueError, TypeError, KeyError) as e:
+        return {"ok": False, "llm": {"error": f"مدخلات غير صحيحة: {e}"}, "card": None, "sources": []}
+    src = (llm or {}).get("sources") or (full.get("sources") if isinstance(full, dict) else None) or []
+    if card is not None:
+        card["sources"] = src
+    return {"ok": True, "llm": llm, "card": card, "sources": src}
+
+
+def to_json(obj) -> str:
+    s = json.dumps(obj, ensure_ascii=False, default=str, separators=(",", ":"))
+    return s if len(s) < 12000 else s[:12000] + "…(مقطوع)"

@@ -1,0 +1,196 @@
+"""The chatbot loop.
+
+answer(ctx, history, question, quick)
+  - free text  : model picks tools (up to CHAT_MAX_ROUNDS rounds), then writes the reply
+  - quick=...  : a suggestion chip; the tool runs directly (deterministic card), the model only writes
+                 a short summary. If the model is unavailable the card still comes back with a fixed text.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections import defaultdict, deque
+
+from . import config, llm, tools
+
+ROLE_AR = {"admin": "مدير النظام", "etma": "منسق ETMA", "manager": "مدير منشأة", "engineer": "مهندس بيئة", "auditor": "مدقق"}
+DRAFT_NOTE = "هذي مسودة تحتاج مراجعة واعتماد ETMA قبل الإرسال، ومِسبار ليس جهة رقابية."
+
+_persona_cache = {"mtime": None, "text": ""}
+_rate = defaultdict(deque)
+_rate_lock = threading.Lock()
+
+
+def persona() -> str:
+    import os
+    p = config.PERSONA_PATH
+    m = os.path.getmtime(p)
+    if _persona_cache["mtime"] != m:
+        with open(p, encoding="utf-8") as f:
+            lines = [ln for ln in f.read().splitlines() if not ln.lstrip().startswith(">")]
+        _persona_cache.update(mtime=m, text="\n".join(lines).strip())
+    return _persona_cache["text"]
+
+
+def rate_ok(user_id: int) -> bool:
+    now = time.time()
+    with _rate_lock:
+        q = _rate[user_id]
+        while q and now - q[0] > 600:
+            q.popleft()
+        if len(q) >= config.CHAT_RATE_PER_10MIN:
+            return False
+        q.append(now)
+        return True
+
+
+def _demo_now() -> str | None:
+    try:
+        from misbar_ai import api as ai   # read-only helper: latest reading time = demo clock
+        return ai._now()
+    except Exception:
+        return None
+
+
+def system_prompt(ctx: tools.Ctx) -> str:
+    u = ctx.user
+    lines = [f"- المستخدم: {u.get('name')} ({ROLE_AR.get(u['role'], u['role'])})"]
+    if u.get("facility_id"):
+        lines.append(f"- منشأة المستخدم: رقم {u['facility_id']} (حساب منشأة: يشوف منشأته بس)")
+    else:
+        lines.append("- حساب تشغيلي: يشوف كل المنشآت")
+    if ctx.page_facility:
+        lines.append(f"- الصفحة المفتوحة: منشأة رقم {ctx.page_facility}")
+    if ctx.page_case:
+        lines.append(f"- الصفحة المفتوحة: بلاغ رقم {ctx.page_case}")
+    if ctx.station_at:
+        lines.append(f"- شريط الوقت في محطة الرصد على: {ctx.station_at}")
+    now = _demo_now()
+    if now:
+        lines.append(f"- ساعة العرض (آخر قراءة): {now[:16].replace('T', ' ')}")
+    if u["role"] not in ("etma", "admin"):
+        lines.append("- هذا المستخدم ما يقدر يطلب مسودة الإشعار التحذيري (خاصة بـ ETMA والمدير).")
+    return persona() + "\n\n## السياق الحالي\n" + "\n".join(lines)
+
+
+def _history(history) -> list[dict]:
+    out = []
+    for m in (history or [])[-config.CHAT_MAX_HISTORY:]:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            continue
+        c = str(m.get("content") or "").strip()[:2000]
+        if c:
+            out.append({"role": m["role"], "content": c})
+    return out
+
+
+def _offline_text(cards: list[dict]) -> str:
+    if not cards:
+        return "هذي النتيجة من بيانات مِسبار."
+    c = cards[-1]
+    t, d = c["type"], c.get("data") or {}
+    if t == "report":
+        names = "، ".join(f["facility"]["name"] for f in d.get("facilities", []))
+        return f"هذا التقرير التحليلي لآخر {d.get('days')} أيام ({names}). تقدر تحمّله PDF من الزر تحت البطاقة."
+    if t == "notice":
+        if not d.get("needed"):
+            return d.get("note_ar") or "ما فيه مخالفة أو إنذار حاليًا يستدعي إشعار."
+        return f"جهزت مسودة إشعار تحذيري لـ{d['facility']['name']} ({d.get('severity_ar')}). {DRAFT_NOTE} تقدر تحمّلها PDF."
+    if t == "monthly":
+        return f"هذا التقرير الشهري لـ{d['facility']['name']} لشهر {d.get('month')}. تقدر تحمّله PDF."
+    if t == "incident":
+        return f"هذا تقرير الحادثة للبلاغ {d.get('code')}. تقدر تحمّله PDF أو تفتحه في المنصة."
+    if t == "causes":
+        s = (d.get("sensors") or [{}])[0]
+        c0 = (s.get("causes") or [{}])[0]
+        return f"السبب الأرجح لـ{s.get('sensor', 'الجهاز')}: {c0.get('title_ar', '—')}. التفاصيل والأدلة والتوصيات في البطاقة."
+    if t == "ranking":
+        return "هذا ترتيب درجة الخطر. " + (d.get("method_ar") or "")
+    if t == "forecast":
+        return "هذا توقع الذكاء الاصطناعي على بيانات EPA الحقيقية لساعة المحطة المحددة."
+    if t == "whatif":
+        return "هذا تقدير «ماذا لو» بنفس معادلات المحرك (تقدير، مو قياس). الافتراضات في البطاقة."
+    return "هذي النتيجة من بيانات مِسبار."
+
+
+def _finish(reply: str, cards: list[dict], sources: list, model, offline: bool, used: list, error=None) -> dict:
+    if any(c["type"] == "notice" and (c.get("data") or {}).get("needed") for c in cards) and "ETMA" not in reply:
+        reply = (reply + "\n\n" + DRAFT_NOTE).strip()
+    seen, uniq = set(), []
+    for c in reversed(cards):                       # keep the latest card of each kind
+        key = (c["type"], json.dumps(c.get("pdf"), sort_keys=True, default=str))
+        if key not in seen:
+            seen.add(key)
+            uniq.append(c)
+    return {"reply": reply, "cards": list(reversed(uniq)), "sources": sorted(set(sources)), "model": model,
+            "offline": offline, "tools": used, "error": error}
+
+
+def answer(ctx: tools.Ctx, history, question: str, quick: dict | None = None) -> dict:
+    t0 = time.time()
+    question = (question or "").strip()[:2000]
+    cards, sources, used = [], [], []
+    msgs = [{"role": "system", "content": system_prompt(ctx)}] + _history(history) + [{"role": "user", "content": question}]
+
+    def exec_tool(name, args):
+        used.append(name)
+        r = tools.run(ctx, name, args)
+        if r["card"]:
+            cards.append(r["card"])
+        sources.extend(r["sources"])
+        return r
+
+    model, usage_total = None, 0
+    try:
+        if quick:
+            name, args = quick.get("tool"), quick.get("args") or {}
+            r = exec_tool(name, args)
+            if not r["ok"]:
+                return _finish(r["llm"]["error"], cards, sources, None, False, used)
+            if not config.llm_enabled():
+                return _finish(_offline_text(cards), cards, sources, None, True, used)
+            call_id = "quick_1"
+            msgs.append({"role": "assistant", "content": None, "tool_calls": [
+                {"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]})
+            msgs.append({"role": "tool", "tool_call_id": call_id, "content": tools.to_json(r["llm"])})
+            out = llm.chat(msgs, tools=None, max_tokens=700)
+            model, usage_total = out["model"], out["usage"].get("total_tokens", 0)
+            reply = (out["message"].get("content") or "").strip() or _offline_text(cards)
+            return _finish(reply, cards, sources, model, False, used)
+
+        if not config.llm_enabled():
+            return _finish(llm.LLMError("no_key").message_ar + " تقدر تستخدم الاختصارات تحت.", [], [], None, True, used, "no_key")
+
+        schemas = tools.schemas(ctx.user["role"])
+        for rnd in range(config.CHAT_MAX_ROUNDS + 1):
+            last_round = rnd == config.CHAT_MAX_ROUNDS
+            out = llm.chat(msgs, tools=None if last_round else schemas)
+            model = out["model"]
+            usage_total += out["usage"].get("total_tokens", 0)
+            m = out["message"]
+            calls = m.get("tool_calls") or []
+            if not calls:
+                reply = (m.get("content") or "").strip()
+                if not reply:
+                    reply = _offline_text(cards) if cards else "ما قدرت أكوّن جواب. جرّب تعيد صياغة السؤال."
+                return _finish(reply, cards, sources, model, False, used)
+            msgs.append({"role": "assistant", "content": m.get("content"), "tool_calls": calls[:4]})
+            for c in calls[:4]:
+                fn = c.get("function", {})
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                r = exec_tool(fn.get("name"), args if isinstance(args, dict) else {})
+                msgs.append({"role": "tool", "tool_call_id": c.get("id"), "content": tools.to_json(r["llm"])})
+        return _finish(_offline_text(cards), cards, sources, model, False, used)
+    except llm.LLMError as e:
+        text = e.message_ar
+        if cards:
+            text = _offline_text(cards) + "\n\n(" + e.message_ar + ")"
+        return _finish(text, cards, sources, model, True, used, e.kind)
+    finally:
+        if config.CHAT_LOG:
+            print(f"[chat] {ctx.user['role']} | {question[:60]!r} | tools={used} | model={model} | tokens={usage_total} | "
+                  f"{(time.time() - t0) * 1000:.0f}ms", flush=True)
