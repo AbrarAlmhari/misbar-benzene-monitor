@@ -87,33 +87,64 @@ def _post(model: str, payload: dict, extras: bool = True) -> dict:
         raise LLMError("network", str(e))
 
 
+# model -> unix time until which it is rate limited (from Groq's "Please try again in 37.1s")
+COOLDOWN: dict = {}
+_WAIT = re.compile(r"try again in (?:(\d+)m)?([\d.]+)s")
+
+
+def _cooldown_from(detail: str) -> float:
+    m = _WAIT.search(detail or "")
+    return (int(m.group(1) or 0) * 60 + float(m.group(2))) if m else 20.0
+
+
+def _models() -> list[str]:
+    out = []
+    for m in [config.CHAT_MODEL] + config.CHAT_FALLBACK_MODELS:
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
 def chat(messages: list[dict], tools: list[dict] | None = None, max_tokens: int = 1400) -> dict:
     """-> {"message": {...assistant message...}, "model": str, "usage": {...}}
 
-    Tries CHAT_MODEL, then CHAT_FALLBACK_MODEL on rate limits / server errors / broken tool calls.
+    Walks the model chain (CHAT_MODEL, then CHAT_FALLBACK_MODELS), skipping models that are cooling down
+    after a rate limit. If every model is cooling down for at most CHAT_MAX_WAIT_S, waits and retries once.
     """
     payload = {"messages": messages, "temperature": 0.2, "max_tokens": max_tokens}
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
-    models = [config.CHAT_MODEL] + ([config.CHAT_FALLBACK_MODEL] if config.CHAT_FALLBACK_MODEL and
-                                    config.CHAT_FALLBACK_MODEL != config.CHAT_MODEL else [])
     last = None
-    for m in models:
-        for attempt in range(2):
-            try:
-                out = _post(m, payload)
-                msg = out["choices"][0]["message"]
-                if msg.get("content"):
-                    msg["content"] = _THINK.sub("", msg["content"]).strip()
-                msg.pop("reasoning", None)
-                return {"message": msg, "model": m, "usage": out.get("usage", {})}
-            except LLMError as e:
-                last = e
-                if e.kind in ("no_key", "auth", "bad_request"):
-                    raise
-                if e.kind in ("tool_use_failed", "server", "timeout", "network") and attempt == 0:
-                    time.sleep(0.6)
-                    continue
-                break      # rate_limit or second failure: next model
+    for pass_no in range(2):
+        now = time.time()
+        ready = [m for m in _models() if COOLDOWN.get(m, 0) <= now]
+        if not ready:
+            wait = min(COOLDOWN.get(m, 0) for m in _models()) - now
+            if pass_no == 0 and wait <= config.CHAT_MAX_WAIT_S:
+                time.sleep(max(0.0, wait) + 0.3)
+                continue
+            raise LLMError("rate_limit", f"all models cooling down ({wait:.0f}s)")
+        for m in ready:
+            for attempt in range(2):
+                try:
+                    out = _post(m, payload)
+                    msg = out["choices"][0]["message"]
+                    if msg.get("content"):
+                        msg["content"] = _THINK.sub("", msg["content"]).strip()
+                    msg.pop("reasoning", None)
+                    return {"message": msg, "model": m, "usage": out.get("usage", {})}
+                except LLMError as e:
+                    last = e
+                    if e.kind in ("no_key", "auth", "bad_request"):
+                        raise
+                    if e.kind == "rate_limit":
+                        COOLDOWN[m] = time.time() + _cooldown_from(e.detail)
+                        break
+                    if attempt == 0:
+                        time.sleep(0.6)
+                        continue
+                    break      # second failure: next model
+        if last and last.kind != "rate_limit":
+            break
     raise last or LLMError("server", "no model answered")

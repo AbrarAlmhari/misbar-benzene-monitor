@@ -85,6 +85,33 @@ def _history(history) -> list[dict]:
     return out
 
 
+# Safety net: if the model answers a clearly data-type question WITHOUT calling any tool, the server runs the
+# matching tool itself and asks again, so answers about status / forecasts / reports are always grounded.
+_INTENTS = [
+    ("search_knowledge", r"خطير|خطر البنزين|صح[ةه]|health|سرطان|cancer|IARC|NIOSH|KAUST|كاوست|الحساس|sensor|Roll-?up|PCO|Method 25A|RCER|"
+                         r"الفريق|فريق|team|تكلف|cost|مرجع|reference|ورق[ةه]|paper"),
+    ("monthly_report", r"شهري|monthly"),
+    ("incident_report", r"حادث|incident"),
+    ("warning_notice_draft", r"إشعار|اشعار|notice"),
+    ("analytics_report", r"تقرير|report"),
+    ("station_forecast", r"محط|station|forecast|predict|يتوقع|توقع"),
+    ("model_card", r"دق[ةه]|accura|ROC|اختبرت|tested"),
+    ("risk_ranking", r"نفتش|أولوي|اولوي|أخطر|اخطر|درجة الخطر|priorit|riskiest"),
+    ("anomalies", r"غريب|غير طبيعي|anomal|unusual"),
+    ("list_cases", r"البلاغات|بلاغات|cases"),
+    ("root_cause", r"ليش|لماذا|السبب|سبب|why|cause"),
+    ("facility_status", r"حال[ةه]|الوضع|status|state"),
+]
+
+
+def _intent(question: str, role: str) -> str | None:
+    import re
+    for name, pat in _INTENTS:
+        if re.search(pat, question, re.I) and tools.allowed(name, role):
+            return name
+    return None
+
+
 def _offline_text(cards: list[dict]) -> str:
     if not cards:
         return "هذي النتيجة من بيانات مِسبار."
@@ -163,19 +190,36 @@ def answer(ctx: tools.Ctx, history, question: str, quick: dict | None = None) ->
             return _finish(llm.LLMError("no_key").message_ar + " تقدر تستخدم الاختصارات تحت.", [], [], None, True, used, "no_key")
 
         schemas = tools.schemas(ctx.user["role"])
+        # Token budget: tool definitions are sent only while the model still needs to pick a tool.
+        # Round 0 always; a further round only after a pure lookup (list_facilities / list_cases / search),
+        # so a typical question costs 2 calls and the second one carries no tool definitions.
+        allow_tools = True
         for rnd in range(config.CHAT_MAX_ROUNDS + 1):
             last_round = rnd == config.CHAT_MAX_ROUNDS
-            out = llm.chat(msgs, tools=None if last_round else schemas)
+            out = llm.chat(msgs, tools=schemas if (allow_tools and not last_round) else None)
             model = out["model"]
             usage_total += out["usage"].get("total_tokens", 0)
             m = out["message"]
             calls = m.get("tool_calls") or []
+            if not calls and not used:
+                forced = _intent(question, ctx.user["role"])
+                if forced:
+                    fargs = {"query": question} if forced == "search_knowledge" else {}
+                    r = exec_tool(forced, fargs)
+                    if r["ok"]:
+                        cid = "auto_1"
+                        msgs.append({"role": "assistant", "content": None, "tool_calls": [
+                            {"id": cid, "type": "function", "function": {"name": forced, "arguments": json.dumps(fargs, ensure_ascii=False)}}]})
+                        msgs.append({"role": "tool", "tool_call_id": cid, "content": tools.to_json(r["llm"])})
+                        allow_tools = False
+                        continue
             if not calls:
                 reply = (m.get("content") or "").strip()
                 if not reply:
                     reply = _offline_text(cards) if cards else "ما قدرت أكوّن جواب. جرّب تعيد صياغة السؤال."
                 return _finish(reply, cards, sources, model, False, used)
             msgs.append({"role": "assistant", "content": m.get("content"), "tool_calls": calls[:4]})
+            allow_tools = all(c.get("function", {}).get("name") in ("list_facilities", "list_cases") for c in calls[:4])
             for c in calls[:4]:
                 fn = c.get("function", {})
                 try:
@@ -186,6 +230,8 @@ def answer(ctx: tools.Ctx, history, question: str, quick: dict | None = None) ->
                 msgs.append({"role": "tool", "tool_call_id": c.get("id"), "content": tools.to_json(r["llm"])})
         return _finish(_offline_text(cards), cards, sources, model, False, used)
     except llm.LLMError as e:
+        if config.CHAT_LOG:
+            print(f"[chat] provider error {e.kind}: {e.detail[:300]}", flush=True)
         text = e.message_ar
         if cards:
             text = _offline_text(cards) + "\n\n(" + e.message_ar + ")"

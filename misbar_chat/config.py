@@ -34,8 +34,11 @@ def _int(name, default):
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "openai/gpt-oss-120b")
-# tried when the main model is rate limited or failing; empty = no fallback
-CHAT_FALLBACK_MODEL = os.environ.get("CHAT_FALLBACK_MODEL", "qwen/qwen3.8-27b")
+# tried in order when the main model is rate limited or failing (comma separated; empty = no fallback).
+# On Groq's free tier each model has its OWN per-minute token limit, so a chain of models multiplies capacity.
+CHAT_FALLBACK_MODELS = [m.strip() for m in os.environ.get("CHAT_FALLBACK_MODELS", "qwen/qwen3.8-27b,openai/gpt-oss-20b").split(",") if m.strip()]
+CHAT_FALLBACK_MODEL = ",".join(CHAT_FALLBACK_MODELS)
+CHAT_MAX_WAIT_S = _int("CHAT_MAX_WAIT_S", 12)          # wait this long at most for a rate limit to clear
 CHAT_TIMEOUT_S = _int("CHAT_TIMEOUT_S", 45)
 CHAT_MAX_ROUNDS = _int("CHAT_MAX_ROUNDS", 5)          # tool-call rounds per question
 CHAT_MAX_HISTORY = _int("CHAT_MAX_HISTORY", 10)       # previous messages sent back to the model

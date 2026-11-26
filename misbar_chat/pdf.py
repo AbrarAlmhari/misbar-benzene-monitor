@@ -463,6 +463,12 @@ class Doc:
     def summary(self, s):
         if s and s.strip():
             clean = re.sub(r"[*_`#>]+", "", s).strip()
+            # drop chat-only lines ("download from the button below", "see the card") that make no sense on paper
+            keep = [ln for ln in clean.splitlines()
+                    if not re.search(r"(PDF|الزر|زر |البطاقة|بطاقة|تحت ردي|أدناه|تحميل)", ln)]
+            clean = "\n".join(keep).strip()
+            if not clean:
+                return
             self.box("ملخص المساعد الذكي (صياغة آلية من أرقام هذا التقرير)", clean, border=TEAL, fill=HexColor("#eef7f5"))
 
     def done(self) -> bytes:
