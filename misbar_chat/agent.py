@@ -89,6 +89,22 @@ def reminder(question: str) -> dict:
             "لا تذكر PDF إلا إذا الأداة رجعت تقرير أو مسودة. لا تكتب أسماء الحقول الإنجليزية مثل no_data. مختصر."}
 
 
+_FIELD_AR = {"no_data": "ما فيه قراءة", "spike_now": "البنزين مرتفع الحين", "recent_spike": "ارتفاع قريب", "quiet": "هادئ",
+             "benzene_now_ppb": "البنزين الحين", "benzene_now": "البنزين الحين", "forecast_6h_ppb": "توقع 6 ساعات",
+             "early_breakthrough": "بداية الاختراق", "breakthrough": "وصل حد التبديل", "inconclusive": "غير حاسم",
+             "hours_left": "الساعات المتبقية", "ratio_now": "نسبة الاختراق", "status_ar": "الحالة", "reason_ar": "السبب",
+             "missing": "بيانات ناقصة", "drift": "ارتفاع تدريجي", "spike": "قفزة مفاجئة", "stuck": "قراءة متجمدة"}
+
+
+def _arabize_fields(reply: str) -> str:
+    """Arabic replies must not show internal field names (no_data, benzene_now…)."""
+    import re
+    if _is_english(reply):
+        return reply
+    pat = re.compile(r"[«\"“'`]?\b(" + "|".join(sorted(map(re.escape, _FIELD_AR), key=len, reverse=True)) + r")\b[»\"”'`]?")
+    return pat.sub(lambda m: _FIELD_AR[m.group(1)], reply)
+
+
 def _drop_pdf_lines(reply: str) -> str:
     import re
     lines = [ln for ln in reply.splitlines() if not re.search(r"PDF|تحميل", ln)]
@@ -165,6 +181,7 @@ def _offline_text(cards: list[dict]) -> str:
 def _finish(reply: str, cards: list[dict], sources: list, model, offline: bool, used: list, error=None) -> dict:
     if not offline and not any(c.get("pdf") for c in cards):
         reply = _drop_pdf_lines(reply) or reply      # never point at a PDF button that is not there
+    reply = _arabize_fields(reply)
     if any(c["type"] == "notice" and (c.get("data") or {}).get("needed") for c in cards) and "ETMA" not in reply:
         reply = (reply + "\n\n" + DRAFT_NOTE).strip()
     seen, uniq = set(), []

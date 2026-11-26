@@ -13,6 +13,7 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const num = (x, d = 0) => x == null || isNaN(x) ? "—" : Number(x).toLocaleString("en-US", {maximumFractionDigits: d, minimumFractionDigits: d});
 const pct = (x, d = 0) => x == null || isNaN(x) ? "—" : num(x * 100, d) + "%";
 const dt = s => s ? String(s).replace("T", " ").slice(0, 16) : "—";
+const dtb = s => `<bdi dir="ltr">${dt(s)}</bdi>`;
 const badge = (k, txt) => `<span class="b b-${esc(k)}">${esc(txt ?? LV[k] ?? k)}</span>`;
 
 /* Latin/number runs keep LTR order inside Arabic text */
@@ -179,7 +180,7 @@ function spark(rows, keys = [["b0", "#2A7369"], ["b1", "#D9822B"]], thr) {
   const line = (k, c) => { let d = "", pen = false; pts.forEach((r, i) => { if (r[k] == null) { pen = false; return; } d += (pen ? "L" : "M") + X(i).toFixed(1) + "," + Y(r[k]).toFixed(1); pen = true; }); return `<path d="${d}" fill="none" stroke="${c}" stroke-width="1.8"/>`; };
   const t = thr ? `<line x1="${p}" x2="${W - p}" y1="${Y(thr)}" y2="${Y(thr)}" stroke="#B23A2F" stroke-dasharray="4 3"/>` : "";
   return `<svg class="mc-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="direction:ltr">${bands}${t}${keys.map(([k, c]) => line(k, c)).join("")}</svg>
-    <div class="mc-legend"><span style="--c:#2A7369">${keys.length > 1 ? "بنزين قبل الجهاز (P0)" : "البنزين (ppb)"}</span>${keys.length > 1 ? `<span style="--c:#D9822B">بعد الجهاز (P1)</span>` : ""}<small>${dt(pts[0].t)} ← ${dt(pts[n - 1].t)}</small></div>`;
+    <div class="mc-legend"><span style="--c:#2A7369">${keys.length > 1 ? "بنزين قبل الجهاز (P0)" : "البنزين (ppb)"}</span>${keys.length > 1 ? `<span style="--c:#D9822B">بعد الجهاز (P1)</span>` : ""}<small>${dtb(pts[0].t)} ← ${dtb(pts[n - 1].t)}</small></div>`;
 }
 function renderCard(c, idx, j) {
   const d = c.data || {};
@@ -207,7 +208,7 @@ function renderCard(c, idx, j) {
       return `<div class="mc-kpis">${kpi(num(n), "دورة قياس")}${kpi(sh("g"), "أخضر", "g")}${kpi(sh("r"), "أحمر/طوارئ", "r")}${kpi(a.b0 ? pct(1 - a.b1 / a.b0, 1) : "—", "متوسط إزالة البنزين")}</div>
         <p class="mc-small">بلاغات الشهر: ${num((s.cases || []).length)} · تبديلات الكربون: ${num((s.maintenance || []).length)}</p>`; }).join(""));
     if (c.type === "incident") return wrap(`تقرير حادثة · <span class="mono">${esc(d.code)}</span>`, `<p class="mc-row">${badge(d.level)} ${badge(d.status === "closed" ? "closed" : "open", CST[d.status] || d.status)}</p>
-      <p>${bidi(d.fname)} · ${esc(d.scode)} · بداية ${dt(d.opened_ts)}</p><p class="mc-small">${bidi(d.summary || "")}</p>${spark(hourlyFrom(d.window))}`,
+      <p>${bidi(d.fname)} · ${esc(d.scode)} · بداية ${dtb(d.opened_ts)}</p><p class="mc-small">${bidi(d.summary || "")}</p>${spark(hourlyFrom(d.window))}`,
       c.link ? `<a class="btn sm sec" href="${esc(c.link.href)}">${esc(c.link.label)}</a>` : "");
     if (c.type === "causes") return `<div class="mc-card">` + (d.sensors || []).map(s => `<div class="mc-card-h">السبب المحتمل · ${esc(s.sensor)} ${badge(s.status || "none")}</div>` + (s.causes || []).map((x, i) => `<div class="mc-cause${i ? "" : " top"}">
       <b>${bidi(x.title_ar)}</b> <small>· ${CONF[x.confidence] || ""}</small><ul>${(x.evidence || []).map(e => `<li>${bidi(e)}</li>`).join("")}</ul>
@@ -216,7 +217,7 @@ function renderCard(c, idx, j) {
       ${(d.rows || []).map(x => `<tr><td>${x.rank}</td><td>${bidi(x.facility.name)} <small class="mono">${esc(x.sensor)}</small></td><td>${badge(x.status || "none")}</td><td><div class="meter mc-meter"><i style="width:${x.risk_score}%"></i></div><b>${x.risk_score}</b></td></tr>`).join("")}</table>
       <p class="mc-small">${bidi(d.method_ar || "")}</p></div>`;
     if (c.type === "forecast") { const f = d.forecast || {}, R = f.risk || {};
-      return `<div class="mc-card"><div class="mc-card-h">توقع الذكاء الاصطناعي · ساعة المحطة ${dt(d.station_time)}</div>
+      return `<div class="mc-card"><div class="mc-card-h">توقع الذكاء الاصطناعي · ساعة المحطة ${dtb(d.station_time)}</div>
       ${Object.keys(R).length ? `<div class="mc-kpis">${["3h", "6h", "12h"].map(k => R[k] ? kpi(pct(R[k].probability, 0), `ارتفاع خلال ${k.replace("h", "")} ساعات${R[k].alarm ? " · إنذار" : ""}`, R[k].alarm ? "r" : "") : "").join("")}
       ${f.forecast_6h_ppb ? kpi(num(f.forecast_6h_ppb.value, 2), "البنزين المتوقع بعد 6 ساعات ppb") : ""}</div>` : `<p>${esc({spike_now: "البنزين مرتفع الحين", recent_spike: "صار ارتفاع خلال آخر 6 ساعات", no_data: "ما فيه قراءة هالساعة"}[f.state] || "")}</p>`}
       ${spark((d.series || []).map(s => ({t: s.t, b0: s.b})), [["b0", "#2A7369"]], d.spike_threshold_ppb)}
