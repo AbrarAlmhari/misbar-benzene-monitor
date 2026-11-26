@@ -498,6 +498,21 @@ def _slug(s):
 
 
 # ------------------------------------------------------------------ builders
+_RANK = ["green", "maintenance", "inconclusive", "yellow", "red", "purple"]
+
+
+def _overview_row(f: dict) -> list:
+    fac, ss = f["facility"], f["sensors"]
+    if not ss:
+        return [f"{fac['name']} ({fac.get('code') or '—'})", "بدون جهاز", "—", "—", num(len(f.get("open_cases") or []))]
+    st = [s.get("status_now") for s in ss if s.get("status_now") in _RANK]
+    worst = max(st, key=_RANK.index) if st else "none"
+    rem = [s["removal_benzene_mean"] for s in ss if s.get("removal_benzene_mean") is not None]
+    red = sum((s.get("hours_by_status") or {}).get(k, 0) for s in ss for k in ("red", "purple"))
+    return [f"{fac['name']} ({fac.get('code') or '—'})", LV.get(worst, "لا توجد قراءات"),
+            pct(min(rem), 1) if rem else "—", num(red), num(len(f.get("open_cases") or []))]
+
+
 def build_report(ctx: Ctx, args: dict, summary: str):
     days = max(1, min(int(args.get("days") or 7), 30))
     fid = args.get("facility")
@@ -505,15 +520,24 @@ def build_report(ctx: Ctx, args: dict, summary: str):
     facs = rep["facilities"]
     if not facs:
         raise ToolError("ما فيه منشآت مفعلة في التقرير")
-    name = facs[0]["facility"]["name"] if len(facs) == 1 else "كل المنشآت المفعلة"
+    name = facs[0]["facility"]["name"] if len(facs) == 1 else f"كل المنشآت المفعلة ({len(facs)})"
     d = Doc(f"تقرير تحليلي — آخر {days} أيام", name, _stamp(ctx))
     d.h1(f"التقرير التحليلي: {name}")
     d.para(f"الفترة: آخر {days} أيام حتى ساعة العرض. القيم بالأجزاء في المليار (ppb) عند الحساس بعد التخفيف، والنسب من قراءات كل ساعة.", 9.5, MUTE)
     d.summary(summary)
-    for f in facs:
+    if len(facs) > 1:
+        d.h2("ملخص المنشآت")
+        d.table(["المنشأة", "الحالة الحين", "متوسط إزالة البنزين", "ساعات أحمر / طوارئ", "البلاغات المفتوحة"],
+                [_overview_row(f) for f in facs], [0.34, 0.2, 0.16, 0.15, 0.15], status_col=1)
+        d.para("التفاصيل لكل منشأة في الصفحات التالية.", 9, MUTE)
+    for i, f in enumerate(facs):
         fac = f["facility"]
+        if len(facs) > 1 and i:
+            d.ensure(10 ** 6)          # each facility starts on its own page
         d.h2(f"{fac['name']} ({fac.get('code') or '—'})")
         d.para(f"{fac.get('city') or ''} · {fac.get('ftype') or ''} · الجهة الرقابية: {fac.get('regulator') or '—'}", 9, MUTE)
+        if not f["sensors"]:
+            d.para("ما فيه جهاز مِسبار مركّب في هذي المنشأة بعد، فما فيه قراءات للفترة.", 9.5)
         permit = None
         try:
             snap = ctx.get("/api/ai/facility_snapshot", facility=fac["id"])

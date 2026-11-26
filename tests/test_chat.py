@@ -145,7 +145,52 @@ def main():
 
     print("مسارات HTTP")
     _http_checks()
+
+    print("أكثر من منشأة مفعّلة")
+    _multi_facility_checks()
     print(f"\nنجحت {ok} فحوصات")
+
+
+def _multi_facility_checks():
+    admin = user("admin@misbar.sa")
+    pend = db.q("SELECT id FROM facilities WHERE status='pending' ORDER BY id LIMIT 1", one=True)
+    server.api(None, "POST", f"/api/facilities/{pend['id']}/approve", {}, {}, admin)
+    etma = ctx("etma@misbar.sa")
+    out = agent.answer(etma, [], "تقرير", {"tool": "analytics_report", "args": {"days": 7}})
+    card = out["cards"][0] if out["cards"] else {}
+    opts = (card.get("data") or {}).get("options") or []
+    check("بدون منشأة محددة: أزرار اختيار بدل رسالة داخلية", card.get("type") == "choose" and "list_facilities" not in out["reply"])
+    check("الأزرار: كل منشأة + كل المنشآت في ملف واحد", len(opts) == 3 and opts[-1].get("all") and opts[-1]["args"] == {"days": 7, "all_facilities": True}
+          and {o["args"].get("facility") for o in opts[:2]} == {1, pend["id"]} and all(o["args"]["days"] == 7 for o in opts))
+    r = tools.run(etma, "analytics_report", opts[0]["args"])
+    check("زر منشأة واحدة يطلع تقريرها", r["ok"] and len(r["card"]["data"]["facilities"]) == 1)
+    out = agent.answer(etma, [], opts[-1]["say"], {"tool": opts[-1]["tool"], "args": opts[-1]["args"]})
+    rc = out["cards"][0]
+    check("زر كل المنشآت: تقرير واحد فيه المنشأتين وملف PDF واحد", rc["type"] == "report" and len(rc["data"]["facilities"]) == 2
+          and rc["pdf"]["args"]["facility"] is None and "كل المنشآت" in out["reply"])
+    data, fn = pdf.build(etma, "report", rc["pdf"]["args"], "")
+    from pypdf import PdfReader
+    import io
+    check(f"PDF كل المنشآت ({fn}) بصفحة لكل منشأة", data[:5] == b"%PDF-" and fn.endswith("_all_7d.pdf") and len(PdfReader(io.BytesIO(data)).pages) >= 3)
+    m = tools.run(ctx("auditor@misbar.sa"), "facility_status", {})
+    check("أدوات أخرى بدون منشأة: أزرار بدون خيار «كل المنشآت»", m["card"]["type"] == "choose" and not any(o.get("all") for o in m["card"]["data"]["options"]))
+    check("المهندس ما يتأثر (منشأته معروفة)", tools.run(ctx("engineer@f1.sa"), "analytics_report", {})["ok"])
+
+    real_chat, config.GROQ_API_KEY = llm.chat, "test"
+    os.environ["GROQ_API_KEY"] = "test"
+    calls = []
+
+    def fake(messages, tools=None, max_tokens=0):
+        calls.append(1)
+        return {"model": "fake", "usage": {}, "message": {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "analytics_report", "arguments": "{}"}}]}}
+    llm.chat = fake
+    try:
+        out = agent.answer(etma, [], "سوّ لي تقرير أسبوعي")
+        check("سؤال حر بدون منشأة: الأزرار تطلع بدون نداء ثاني للنموذج", len(calls) == 1 and [c["type"] for c in out["cards"]] == ["choose"])
+    finally:
+        llm.chat, config.GROQ_API_KEY = real_chat, ""
+        os.environ["GROQ_API_KEY"] = ""
 
 
 def _raises(fn):

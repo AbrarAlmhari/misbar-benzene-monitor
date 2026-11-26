@@ -28,6 +28,13 @@ class ToolError(Exception):
     pass
 
 
+class NeedFacility(ToolError):
+    """The question did not say which facility and there is more than one: the chat shows facility buttons."""
+    def __init__(self, msg: str, facilities: list[dict]):
+        super().__init__(msg)
+        self.facilities = facilities
+
+
 @dataclass
 class Ctx:
     """What a tool needs to call MISBAR as the current user."""
@@ -66,7 +73,7 @@ class Ctx:
                 f = self._match_facility(str(v))
                 if f:
                     return f
-                raise ToolError(f"ما لقيت منشأة باسم «{v}». استخدم list_facilities.")
+                raise NeedFacility(f"ما لقيت منشأة باسم «{v}». اختر المنشأة:", self.active_facilities())
         if self.page_facility:
             return self.page_facility
         if self.user.get("facility_id"):
@@ -75,7 +82,9 @@ class Ctx:
         if len(act) == 1:
             return act[0]["id"]
         if required:
-            raise ToolError("حدد المنشأة: فيه أكثر من منشأة. نادِ list_facilities واسأل المستخدم أي منشأة.")
+            if not act:
+                raise ToolError("ما فيه منشآت مفعّلة حاليًا.")
+            raise NeedFacility("عندك أكثر من منشأة مفعّلة. اختر المنشأة:", act)
         return None
 
     def _match_facility(self, text: str) -> int | None:
@@ -458,12 +467,37 @@ def schemas(role: str) -> list[dict]:
     return out
 
 
+TITLE_AR = {"analytics_report": "تقرير تحليلي", "warning_notice_draft": "مسودة إشعار تحذيري", "monthly_report": "التقرير الشهري",
+            "facility_status": "حالة المنشأة", "root_cause": "سبب الحالة", "explain_readings": "شرح القراءات",
+            "risk_ranking": "درجة الخطر", "what_if": "ماذا لو", "anomalies": "الحالات غير الطبيعية",
+            "facility_history": "سجل المنشأة", "inspector_brief": "تحضير زيارة تفتيشية"}
+
+
+def choice_card(ctx: Ctx, name: str, args: dict, facilities: list[dict]) -> dict:
+    """Buttons that re-run the same tool for one facility (and, for the analytics report, for all of them in one file)."""
+    base = {k: v for k, v in (args or {}).items() if k not in ("facility", "all_facilities")}
+    title = TITLE_AR.get(name, "")
+    if name == "analytics_report":
+        title += f" · آخر {max(1, min(int(base.get('days') or 7), 30))} أيام"
+    opts = [{"label": f.get("name") or f.get("code") or f"#{f['id']}", "code": f.get("code"), "status": f.get("worst"),
+             "say": f"{title} — {f.get('name')}" if title else f.get("name"),
+             "tool": name, "args": {**base, "facility": f["id"]}} for f in facilities[:8]]
+    if name == "analytics_report" and ctx.ops and len(facilities) > 1:
+        opts.append({"label": f"كل المنشآت ({len(facilities)}) في ملف واحد", "all": True,
+                     "say": f"{title} — كل المنشآت في ملف PDF واحد", "tool": name, "args": {**base, "all_facilities": True}})
+    return {"type": "choose", "data": {"title": title, "options": opts}}
+
+
 def run(ctx: Ctx, name: str, args: dict) -> dict:
     """-> {"ok": bool, "llm": <json for the model>, "card": {...}|None, "sources": [...]}"""
     if not allowed(name, ctx.user["role"]):
         return {"ok": False, "llm": {"error": "هذي الأداة غير متاحة لدور المستخدم."}, "card": None, "sources": []}
     try:
         full, llm, card = TOOLS[name]["fn"](ctx, args or {})
+    except NeedFacility as e:
+        ids = [{"id": f["id"], "code": f.get("code"), "name": f.get("name")} for f in e.facilities]
+        return {"ok": False, "llm": {"error": str(e), "facilities": ids}, "card": choice_card(ctx, name, args, e.facilities),
+                "sources": []}
     except ToolError as e:
         return {"ok": False, "llm": {"error": str(e)}, "card": None, "sources": []}
     except (ValueError, TypeError, KeyError) as e:

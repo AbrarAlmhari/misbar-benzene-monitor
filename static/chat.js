@@ -186,14 +186,18 @@ function renderCard(c, idx, j) {
   const d = c.data || {};
   const wrap = (title, body, extra = "") => `<div class="mc-card mc-${esc(c.type)}"><div class="mc-card-h">${title}</div>${body}<div class="mc-actions">${pdfBtn(c, idx, j)}${extra}</div></div>`;
   try {
-    if (c.type === "report") return wrap(`تقرير تحليلي · آخر ${esc(d.days)} أيام`, (d.facilities || []).map(f => `<div class="mc-fac"><b>${bidi(f.facility.name)}</b> <small class="mono">${esc(f.facility.code || "")}</small>
+    if (c.type === "choose") return `<div class="mc-card mc-choose">${(d.options || []).map((o, k) => `<button type="button" class="mc-opt${o.all ? " all" : ""}" data-m="${idx}" data-c="${j}" data-o="${k}">
+      ${o.all ? `<span class="mc-opt-ic">⧉</span>` : badge(o.status || "none")}<span class="mc-opt-l">${bidi(o.label)}</span>${o.code ? `<small class="mono">${esc(o.code)}</small>` : ""}</button>`).join("")}</div>`;
+    if (c.type === "report") { const facs = d.facilities || [];
+      return wrap(`تقرير تحليلي · ${facs.length > 1 ? `كل المنشآت (${facs.length}) · ` : ""}آخر ${esc(d.days)} أيام`, (facs.length > 1 ? reportOverview(facs) : "") + facs.map(f => `<div class="mc-fac"><b>${bidi(f.facility.name)}</b> <small class="mono">${esc(f.facility.code || "")}</small>
+      ${(f.sensors || []).length ? "" : `<p class="mc-small">ما فيه جهاز مِسبار مركّب في هذي المنشأة بعد.</p>`}
       ${(f.sensors || []).map(s => { const hb = s.hours_by_status || {}; const yn = s.yn || {};
         return `<div class="mc-row">${badge(s.status_now || "none")}<small>${esc(s.sensor)}</small></div>
         <div class="mc-kpis">${kpi(pct(s.removal_benzene_mean, 1), "متوسط إزالة البنزين")}${kpi(pct(s.removal_benzene_min, 1), "أقل إزالة في ساعة")}${kpi(num(s.stack_voc_max_mg_m3, 1), "أعلى VOC في المدخنة mg/m³")}
         ${kpi(`<span class="g">${num(hb.green || 0)}</span> · <span class="y">${num(hb.yellow || 0)}</span> · <span class="r">${num((hb.red || 0) + (hb.purple || 0))}</span>`, "ساعات أخضر · أصفر · أحمر")}</div>
         ${spark(s.chart_hourly)}
         ${yn.ratio_now != null ? `<p class="mc-small">اختراق الكربون: <b>${pct(yn.ratio_now, 1)}</b> · ${esc(YN[yn.status] || "—")}${yn.hours_left != null ? ` · Yoon–Nelson: باقي ${yn.hours_left < 1 ? "أقل من ساعة" : "تقريبًا " + num(yn.hours_left) + " ساعة"} لين 10%` : ""}</p>` : ""}`; }).join("")}
-      ${(f.open_cases || []).length ? `<p class="mc-small">بلاغات مفتوحة: ${f.open_cases.map(x => `<span class="mono">${esc(x.code)}</span>`).join("، ")}</p>` : ""}</div>`).join(""));
+      ${(f.open_cases || []).length ? `<p class="mc-small">بلاغات مفتوحة: ${f.open_cases.map(x => `<span class="mono">${esc(x.code)}</span>`).join("، ")}</p>` : ""}</div>`).join("")); }
     if (c.type === "notice") {
       if (!d.needed) return `<div class="mc-card"><p>${bidi(d.note_ar || "ما فيه مخالفة حاليًا.")}</p></div>`;
       return wrap(`مسودة إشعار تحذيري · ${bidi(d.facility.name)}`, `<div class="mc-draft">مسودة — تحتاج مراجعة واعتماد ETMA قبل الإرسال. مِسبار ليس جهة رقابية.</div>
@@ -239,6 +243,14 @@ function renderCard(c, idx, j) {
   } catch (e) { return ""; }
   return "";
 }
+const RANK = ["green", "maintenance", "inconclusive", "yellow", "red", "purple"];
+function reportOverview(facs) {
+  return `<table class="mc-t"><tr><th>المنشأة</th><th>الحالة</th><th>أقل متوسط إزالة</th><th>بلاغات مفتوحة</th></tr>${facs.map(f => {
+    const ss = f.sensors || [], st = ss.map(s => s.status_now).filter(x => RANK.includes(x));
+    const worst = st.length ? st.reduce((a, b) => RANK.indexOf(b) > RANK.indexOf(a) ? b : a) : (ss.length ? "none" : null);
+    const rem = ss.map(s => s.removal_benzene_mean).filter(x => x != null);
+    return `<tr><td>${bidi(f.facility.name)}</td><td>${worst ? badge(worst) : `<small>بدون جهاز</small>`}</td><td>${rem.length ? pct(Math.min(...rem), 1) : "—"}</td><td>${num((f.open_cases || []).length)}</td></tr>`; }).join("")}</table>`;
+}
 function hourlyFrom(win) {
   const out = []; (win || []).forEach((w, i) => { if (i % 12 === 0) out.push({t: w.ts, b0: w.b0, b1: w.b1, status: w.status}); }); return out;
 }
@@ -246,6 +258,8 @@ function hourlyFrom(win) {
 /* ------------------------------------------------------------ actions: pdf / copy */
 function wire(el) {
   el.querySelectorAll(".mc-pdf").forEach(b => b.onclick = () => downloadPdf(b, MSGS[+b.dataset.m], MSGS[+b.dataset.m].cards[+b.dataset.c]));
+  el.querySelectorAll(".mc-opt").forEach(b => b.onclick = () => { const o = MSGS[+b.dataset.m].cards[+b.dataset.c].data.options[+b.dataset.o];
+    ask(o.say || o.label, {tool: o.tool, args: o.args || {}, label: o.say || o.label}); });
   el.querySelectorAll(".mc-copy").forEach(b => b.onclick = () => { const d = MSGS[+b.dataset.m].cards[+b.dataset.c].data; copyNotice(d, b); });
 }
 async function downloadPdf(btn, msg, card) {

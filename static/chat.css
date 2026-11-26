@@ -75,3 +75,12 @@
   .toast{bottom:72px}
 }
 @media print{#mchat{display:none!important}}
+.mc-choose{display:flex;flex-direction:column;gap:6px;padding:8px}
+.mc-opt{display:flex;align-items:center;gap:8px;width:100%;text-align:right;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 10px;
+  font:600 14px Tajawal,"Segoe UI",sans-serif;color:var(--navy);cursor:pointer}
+.mc-opt:hover{border-color:var(--org);background:#fff7ee}
+.mc-opt:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+.mc-opt .mc-opt-l{flex:1}.mc-opt small{color:var(--mute)}.mc-opt .b{flex:0 0 auto;font-size:11px}
+.mc-opt.all{background:var(--navy);color:#fff;border-color:var(--navy)}
+.mc-opt.all:hover{background:var(--navy2)}
+.mc-opt-ic{font-size:15px;color:var(--org)}

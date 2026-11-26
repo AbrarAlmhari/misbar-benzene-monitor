@@ -150,13 +150,21 @@ def _intent(question: str, role: str) -> str | None:
     return None
 
 
+def _choice(r: dict) -> bool:
+    return not r["ok"] and bool(r.get("card")) and r["card"]["type"] == "choose"
+
+
 def _offline_text(cards: list[dict]) -> str:
     if not cards:
         return "هذي النتيجة من بيانات مِسبار."
     c = cards[-1]
     t, d = c["type"], c.get("data") or {}
     if t == "report":
-        names = "، ".join(f["facility"]["name"] for f in d.get("facilities", []))
+        facs = d.get("facilities", [])
+        names = "، ".join(f["facility"]["name"] for f in facs)
+        if len(facs) > 1:
+            return (f"هذا التقرير التحليلي لآخر {d.get('days')} أيام لكل المنشآت المفعّلة ({len(facs)}): {names}. "
+                    "تقدر تحمّله ملف PDF واحد من الزر تحت البطاقة.")
         return f"هذا التقرير التحليلي لآخر {d.get('days')} أيام ({names}). تقدر تحمّله PDF من الزر تحت البطاقة."
     if t == "notice":
         if not d.get("needed"):
@@ -248,6 +256,8 @@ def answer(ctx: tools.Ctx, history, question: str, quick: dict | None = None) ->
                 if forced:
                     fargs = {"query": question} if forced == "search_knowledge" else {}
                     r = exec_tool(forced, fargs)
+                    if _choice(r):
+                        return _finish(r["llm"]["error"], cards, sources, model, False, used)
                     if r["ok"]:
                         cid = "auto_1"
                         msgs.append({"role": "assistant", "content": None, "tool_calls": [
@@ -262,6 +272,7 @@ def answer(ctx: tools.Ctx, history, question: str, quick: dict | None = None) ->
                 return _finish(reply, cards, sources, model, False, used)
             msgs.append({"role": "assistant", "content": m.get("content"), "tool_calls": calls[:4]})
             allow_tools = all(c.get("function", {}).get("name") in ("list_facilities", "list_cases") for c in calls[:4])
+            pick = None
             for c in calls[:4]:
                 fn = c.get("function", {})
                 try:
@@ -270,6 +281,10 @@ def answer(ctx: tools.Ctx, history, question: str, quick: dict | None = None) ->
                     args = {}
                 r = exec_tool(fn.get("name"), args if isinstance(args, dict) else {})
                 msgs.append({"role": "tool", "tool_call_id": c.get("id"), "content": tools.to_json(r["llm"])})
+                if _choice(r):
+                    pick = r["llm"]["error"]
+            if pick:      # the user has to pick a facility: show the buttons now, no further model call
+                return _finish(pick, [c for c in cards if c["type"] == "choose"][-1:], sources, model, False, used)
         return _finish(_offline_text(cards), cards, sources, model, False, used)
     except llm.LLMError as e:
         if config.CHAT_LOG:
