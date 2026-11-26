@@ -1,0 +1,24 @@
+# Render Blueprint: اربطوا مستودع GitHub من Render → New → Blueprint، وحطوا GROQ_API_KEY لما يطلبه.
+services:
+  - type: web
+    name: misbar
+    runtime: python
+    plan: free            # للعرض على الحكام: Starter ما ينام بعد 15 دقيقة بدون زيارات
+    # يثبت المكتبات ثم يجهز قاعدة البيانات التجريبية (18.5 يوم من القراءات) وقت البناء،
+    # عشان أول زيارة بعد كل إعادة تشغيل تكون سريعة وترجع للعرض من البداية.
+    buildCommand: pip install -r requirements.txt && python -c "import server; server.db.conn(); server.seed()"
+    startCommand: python server.py
+    healthCheckPath: /api/meta
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.7     # نفس النسخة اللي اختبرنا عليها النماذج (scikit-learn 1.9.1)
+      - key: MISBAR_HOST
+        value: 0.0.0.0
+      - key: PYTHONUTF8
+        value: "1"
+      - key: GROQ_API_KEY
+        sync: false       # Render يطلبه منكم وقت الإنشاء (ما ينحفظ في GitHub)
+      - key: CHAT_MODEL
+        value: openai/gpt-oss-120b
+      - key: CHAT_FALLBACK_MODELS
+        value: qwen/qwen3.8-27b,openai/gpt-oss-20b
