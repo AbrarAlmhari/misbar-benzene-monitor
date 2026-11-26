@@ -40,7 +40,7 @@ _RAW_CALL = re.compile(r"<tool_call>|<function=|\"name\"\s*:\s*\"(facility_statu
 
 def _extras(model: str) -> dict:
     if model.startswith("openai/gpt-oss"):
-        return {"reasoning_effort": "low"}
+        return {"reasoning_effort": "medium"}   # "low" invented operational advice more often in testing
     if model.startswith("qwen/"):
         return {"reasoning_format": "hidden"}
     return {}

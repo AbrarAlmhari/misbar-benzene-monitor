@@ -147,6 +147,14 @@ def t_facility_status(ctx, a):
                         "anomalies_last_24h": _anoms(s["anomalies"]), "inlet_vs_week_avg": s["inlet_vs_week"],
                         "permit_voc_mg_m3": s["permit_voc_mg_m3"]} for s in full["sensors"]]}
     llm["sources"] = ["device_simulated"]
+    try:   # the fixed rule-table causes + recommendations, so "what should we do?" is always grounded
+        rc = ctx.get("/api/ai/root_cause", facility=fid)
+        llm["causes_and_recommendations"] = [
+            {"sensor": s["sensor"], "causes": [{"title_ar": c["title_ar"], "confidence": c["confidence"],
+                                                 "recommendations_text_ar": [r["text_ar"] for r in c["recommendations"]]}
+                                                for c in s["causes"]]} for s in rc["sensors"]]
+    except ToolError:
+        pass
     return full, llm, None
 
 
@@ -222,15 +230,39 @@ def t_station_forecast(ctx, a):
     at = a.get("at") or ctx.station_at
     full = ctx.get("/api/ai/station", at=at)
     llm = {k: full.get(k) for k in ("site", "station_time", "note_ar", "spike_threshold_ppb", "sources")}
-    llm["model_forecast"] = full.get("forecast")
+    fc = dict(full.get("forecast") or {})
+    if fc.get("risk"):   # readable percentages; alarm_threshold is a probability, not ppb
+        fc["risk"] = {f"خلال {k[:-1]} ساعات": f"احتمال {round(v['probability'] * 100)}% (حد الإنذار {round(v['alarm_threshold'] * 100)}%)"
+                                               + (" ← إنذار" if v.get("alarm") else "") for k, v in fc["risk"].items()}
+    llm["model_forecast"] = fc
     llm["verification_what_really_happened"] = {
         "actual_max_benzene_next_6h_ppb": full.get("truth_next_6h_max_ppb"),
         "note_ar": "هذا اللي صار فعلًا بعد هذي الساعة في بيانات EPA الحقيقية (للتحقق من النموذج)، وليس توقعًا. لا تخلطه مع model_forecast."}
     llm["anomalies_7d"] = _anoms(full.get("anomalies_7d"), 5)
+    llm["summary_ar"] = _station_summary(full.get("forecast") or {})
     llm = _clean(llm)
     card = {k: full.get(k) for k in ("site", "station_time", "forecast", "truth_next_6h_max_ppb", "spike_threshold_ppb", "sources")}
     card["series"] = [{"t": s["t"], "b": s["benzene"]} for s in full.get("series", [])]
     return full, llm, {"type": "forecast", "data": card}
+
+
+def _station_summary(f: dict) -> str:
+    """Deterministic one-paragraph reading of the forecast, so the model cannot invent probabilities."""
+    st = f.get("state")
+    reasons = "، ".join(r.get("text_ar", "") for r in (f.get("reasons") or [])[:3])
+    tail = f" العوامل اللي ترفع الاحتمال مقارنة بالمعتاد: {reasons}." if reasons else ""
+    if st == "no_data":
+        return "ما فيه قراءة بنزين في هذي الساعة عند المحطة، فالنموذج ما يحسب احتمالات ولا توقع رقمي لهذي الساعة (لا تذكر أي احتمال)." + tail
+    if st == "spike_now":
+        return f"البنزين مرتفع الحين ({f.get('benzene_now_ppb')} ppb، حد الارتفاع {f.get('spike_threshold_ppb')} ppb)." + tail
+    if st == "recent_spike":
+        return "صار ارتفاع خلال آخر 6 ساعات، فالنموذج ما يصدر توقع نوبة جديدة الحين." + tail
+    risk = f.get("risk") or {}
+    parts = "، ".join(f"خلال {k[:-1]} ساعات {round(v['probability'] * 100)}%{' (إنذار)' if v.get('alarm') else ''}" for k, v in risk.items())
+    head = "إنذار مبكر: النموذج يتوقع ارتفاع البنزين." if f.get("warning") else "هادئ: ما فيه ارتفاع متوقع."
+    fc = f.get("forecast_6h_ppb") or {}
+    six = f" البنزين المتوقع بعد 6 ساعات {fc.get('value')} ppb (مدى 80%: {fc.get('range_80pct')})." if fc else ""
+    return f"{head} احتمال ارتفاع جديد: {parts}.{six}" + tail
 
 
 def t_station_what_if(ctx, a):

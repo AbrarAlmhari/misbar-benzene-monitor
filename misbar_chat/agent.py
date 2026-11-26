@@ -85,7 +85,8 @@ def reminder(question: str) -> dict:
     """Short rules repeated right after the question (models follow the most recent instruction best)."""
     lang = "Answer in English." if _is_english(question) else "جاوب بالعربي."
     return {"role": "system", "content": lang + " تذكير: أرقام وأحكام من الأدوات فقط، بدون مجاميع جديدة. "
-            "لا تقترح إجراء غير موجود (البلاغ ينفتح تلقائيًا بالأحمر، ما أحد يفتحه يدويًا؛ التوصيات من text_ar). "
+            "«وش نسوي؟» و«الخطوة الجاية» = نصوص التوصيات (text_ar) كما هي، أو أزرار المنصة (تأكيد الاستلام، بدء تبديل الكربون) فقط؛ "
+            "لا تقترح أي إجراء تشغيلي من عندك. البلاغ ينفتح تلقائيًا بالأحمر. لمحطة الرصد اعتمد summary_ar. "
             "لا تذكر PDF إلا إذا الأداة رجعت تقرير أو مسودة. لا تكتب أسماء الحقول الإنجليزية مثل no_data. مختصر."}
 
 
