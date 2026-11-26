@@ -198,7 +198,15 @@ def t_risk_ranking(ctx, a):
         full = ctx.get("/api/ai/risk", facility=fid)
         rows = [{"rank": i + 1, **x} for i, x in enumerate(full["ranking"])]
     data = {"rows": rows, "method_ar": full.get("method_ar"), "sources": full.get("sources")}
-    return full, _clean(data, 20), {"type": "ranking", "data": data}
+    part_ar = {"status": "الحالة", "breakthrough": "اختراق الكربون", "anomalies": "الحالات غير الطبيعية",
+               "repeat_cases_90d": "تكرار البلاغات 90 يوم", "slow_response": "بطء الاستجابة"}
+    llm = {"method_ar": full.get("method_ar"), "sources": full.get("sources"),
+           "note": "score_points = نقاط من درجة الخطر (من 100)، وليست أعدادًا. مثال: تكرار البلاغات 5 = خمس نقاط، مو خمس بلاغات.",
+           "rows": [{"rank": x["rank"], "facility": x["facility"]["name"], "sensor": x["sensor"], "status": x["status"],
+                     "risk_score": x["risk_score"], "score_points": {part_ar.get(k, k): v for k, v in (x.get("parts") or {}).items()},
+                     "breakthrough_ratio": x.get("breakthrough_ratio"), "hours_left_to_10pct": x.get("hours_left_to_10pct"),
+                     "reason_ar": x.get("reason_ar")} for x in rows[:15]]}
+    return full, _clean(llm, 20), {"type": "ranking", "data": data}
 
 
 def t_what_if(ctx, a):

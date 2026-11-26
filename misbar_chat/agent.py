@@ -74,6 +74,27 @@ def system_prompt(ctx: tools.Ctx) -> str:
     return persona() + "\n\n## السياق الحالي\n" + "\n".join(lines)
 
 
+def _is_english(text: str) -> bool:
+    import re
+    latin = len(re.findall(r"[A-Za-z]", text or ""))
+    arabic = len(re.findall(r"[؀-ۿ]", text or ""))
+    return latin > 8 and latin > 2 * arabic
+
+
+def reminder(question: str) -> dict:
+    """Short rules repeated right after the question (models follow the most recent instruction best)."""
+    lang = "Answer in English." if _is_english(question) else "جاوب بالعربي."
+    return {"role": "system", "content": lang + " تذكير: أرقام وأحكام من الأدوات فقط، بدون مجاميع جديدة. "
+            "لا تقترح إجراء غير موجود (البلاغ ينفتح تلقائيًا بالأحمر، ما أحد يفتحه يدويًا؛ التوصيات من text_ar). "
+            "لا تذكر PDF إلا إذا الأداة رجعت تقرير أو مسودة. لا تكتب أسماء الحقول الإنجليزية مثل no_data. مختصر."}
+
+
+def _drop_pdf_lines(reply: str) -> str:
+    import re
+    lines = [ln for ln in reply.splitlines() if not re.search(r"PDF|تحميل", ln)]
+    return "\n".join(lines).strip()
+
+
 def _history(history) -> list[dict]:
     out = []
     for m in (history or [])[-config.CHAT_MAX_HISTORY:]:
@@ -142,6 +163,8 @@ def _offline_text(cards: list[dict]) -> str:
 
 
 def _finish(reply: str, cards: list[dict], sources: list, model, offline: bool, used: list, error=None) -> dict:
+    if not offline and not any(c.get("pdf") for c in cards):
+        reply = _drop_pdf_lines(reply) or reply      # never point at a PDF button that is not there
     if any(c["type"] == "notice" and (c.get("data") or {}).get("needed") for c in cards) and "ETMA" not in reply:
         reply = (reply + "\n\n" + DRAFT_NOTE).strip()
     seen, uniq = set(), []
@@ -158,7 +181,8 @@ def answer(ctx: tools.Ctx, history, question: str, quick: dict | None = None) ->
     t0 = time.time()
     question = (question or "").strip()[:2000]
     cards, sources, used = [], [], []
-    msgs = [{"role": "system", "content": system_prompt(ctx)}] + _history(history) + [{"role": "user", "content": question}]
+    msgs = [{"role": "system", "content": system_prompt(ctx)}] + _history(history) + [
+        {"role": "user", "content": question}, reminder(question)]
 
     def exec_tool(name, args):
         used.append(name)
