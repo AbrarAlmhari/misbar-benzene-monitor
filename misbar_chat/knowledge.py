@@ -16,7 +16,7 @@ from . import config
 _DIAC = re.compile(r"[ؐ-ًؚ-ٰٟۖ-ۭـ]")
 _TOKEN = re.compile(r"[A-Za-z0-9ء-ي٠-٩.]+")
 _STOP = set("""في من على الى إلى عن مع هذا هذه ذلك التي الذي اللي او أو و ثم كل كم وش ايش ليش هل ما لا لم لن قد كان
-يكون هو هي هم انا أنا نحن انت عند بعد قبل بين حتى اذا إذا لو بس يعني the a an of to in on for and or is are was be by with
+يكون هو هي هم انا أنا نحن انت عند بعد قبل بين حتى اذا إذا لو بس يعني مين وكم ايش شنو عطني قول اشرح the a an of to in on for and or is are was be by with
 as at it this that from what how why which""".split())
 _EXT = (".md", ".txt", ".pdf")
 
@@ -34,7 +34,7 @@ def _stem(w: str) -> str:
             if len(w) > len(suf) + 3 and w.endswith(suf):
                 return w[: -len(suf)]
         return w
-    for pre in ("وال", "بال", "كال", "فال", "لل", "ال"):
+    for pre in ("وال", "بال", "كال", "فال", "لل", "ال", "و"):
         if w.startswith(pre) and len(w) - len(pre) >= 3:
             w = w[len(pre):]
             break
@@ -136,13 +136,13 @@ class Index:
                     tf[t] = tf.get(t, 0) + 1
                 for t in tf:
                     df[t] = df.get(t, 0) + 1
-                docs.append({"file": rel, "heading": head, "text": body, "tf": tf, "len": len(tk)})
+                docs.append({"file": rel, "heading": head, "text": body, "tf": tf, "len": len(tk), "head": set(tokens(head))})
         self.docs, self.df = docs, df
         self.avg = (sum(d["len"] for d in docs) / len(docs)) if docs else 1.0
         self.files = sorted({d["file"] for d in docs})
         self.built_from = sig
 
-    def search(self, query: str, k: int = 4, max_chars: int = 3200) -> list[dict]:
+    def search(self, query: str, k: int = 5, max_chars: int = 3600) -> list[dict]:
         self.build()
         q = list(dict.fromkeys(tokens(query)))
         if not q or not self.docs:
@@ -157,6 +157,8 @@ class Index:
                     continue
                 idf = math.log(1 + (N - self.df[t] + 0.5) / (self.df[t] + 0.5))
                 s += idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * d["len"] / self.avg))
+                if t in d["head"]:          # the passage's heading names the topic: strong signal
+                    s += idf * 1.5
             if s > 0:
                 scored.append((s, d))
         scored.sort(key=lambda x: -x[0])
@@ -185,7 +187,7 @@ def index() -> Index:
         return _INDEX
 
 
-def search(query: str, k: int = 4) -> dict:
+def search(query: str, k: int = 5) -> dict:
     idx = index()
     hits = idx.search(query, k=k)
     return {"query": query, "results": hits, "files_in_library": len(idx.files),

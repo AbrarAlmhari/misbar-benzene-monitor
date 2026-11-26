@@ -35,6 +35,7 @@ class LLMError(Exception):
 LIMITS: dict = {}
 _LOCK = threading.Lock()
 _THINK = re.compile(r"<think>.*?</think>", re.S)
+_RAW_CALL = re.compile(r"<tool_call>|<function=|\"name\"\s*:\s*\"(facility_status|analytics_report|root_cause|list_facilities)\"")
 
 
 def _extras(model: str) -> dict:
@@ -132,6 +133,9 @@ def chat(messages: list[dict], tools: list[dict] | None = None, max_tokens: int 
                     msg = out["choices"][0]["message"]
                     if msg.get("content"):
                         msg["content"] = _THINK.sub("", msg["content"]).strip()
+                        if not msg.get("tool_calls") and _RAW_CALL.search(msg["content"]):
+                            # model wrote a tool call as plain text: treat as a broken call, try the next model
+                            raise LLMError("tool_use_failed", "raw tool-call text in content")
                     msg.pop("reasoning", None)
                     return {"message": msg, "model": m, "usage": out.get("usage", {})}
                 except LLMError as e:
@@ -141,10 +145,10 @@ def chat(messages: list[dict], tools: list[dict] | None = None, max_tokens: int 
                     if e.kind == "rate_limit":
                         COOLDOWN[m] = time.time() + _cooldown_from(e.detail)
                         break
-                    if attempt == 0:
+                    if attempt == 0 and e.kind != "tool_use_failed":
                         time.sleep(0.6)
                         continue
-                    break      # second failure: next model
+                    break      # second failure (or a broken tool call): next model
         if last and last.kind != "rate_limit":
             break
     raise last or LLMError("server", "no model answered")

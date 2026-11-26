@@ -79,11 +79,21 @@ class Ctx:
         return None
 
     def _match_facility(self, text: str) -> int | None:
+        """'F-0001', 'مستودع الوقود (أ)', 'المستودع' ... -> id. Word-overlap on normalised Arabic."""
         t = text.strip().lower()
-        for f in self.active_facilities():
-            if t in (f.get("code") or "").lower() or t in (f.get("name") or "").lower():
+        act = self.active_facilities()
+        for f in act:
+            if t and (t == (f.get("code") or "").lower() or t in (f.get("name") or "").lower()):
                 return f["id"]
-        return None
+        q = set(knowledge.tokens(text))
+        best, score = None, 0
+        for f in act:
+            n = len(q & set(knowledge.tokens((f.get("name") or "") + " " + (f.get("code") or ""))))
+            if n > score:
+                best, score = f["id"], n
+        if best:
+            return best
+        return act[0]["id"] if len(act) == 1 else None
 
 
 # ------------------------------------------------------------------ trimming helpers
@@ -203,7 +213,11 @@ def t_what_if(ctx, a):
 def t_station_forecast(ctx, a):
     at = a.get("at") or ctx.station_at
     full = ctx.get("/api/ai/station", at=at)
-    llm = {k: full.get(k) for k in ("site", "station_time", "note_ar", "forecast", "truth_next_6h_max_ppb", "spike_threshold_ppb", "sources")}
+    llm = {k: full.get(k) for k in ("site", "station_time", "note_ar", "spike_threshold_ppb", "sources")}
+    llm["model_forecast"] = full.get("forecast")
+    llm["verification_what_really_happened"] = {
+        "actual_max_benzene_next_6h_ppb": full.get("truth_next_6h_max_ppb"),
+        "note_ar": "هذا اللي صار فعلًا بعد هذي الساعة في بيانات EPA الحقيقية (للتحقق من النموذج)، وليس توقعًا. لا تخلطه مع model_forecast."}
     llm["anomalies_7d"] = _anoms(full.get("anomalies_7d"), 5)
     llm = _clean(llm)
     card = {k: full.get(k) for k in ("site", "station_time", "forecast", "truth_next_6h_max_ppb", "spike_threshold_ppb", "sources")}
