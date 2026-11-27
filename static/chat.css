@@ -3,7 +3,7 @@
 #mchat[hidden]{display:none}
 .toast{bottom:84px}                                   /* keep toasts above the chat button */
 .mc-fab{position:fixed;left:20px;bottom:20px;z-index:19;display:inline-flex;align-items:center;gap:8px;background:var(--navy);color:#fff;border:0;
-  border-radius:999px;padding:11px 18px 11px 16px;font:700 15px Tajawal,"Segoe UI",Tahoma,sans-serif;cursor:pointer;box-shadow:0 6px 22px #0e2a3b40;border:2px solid var(--org)}
+  border-radius:999px;padding:11px 18px 11px 16px;font:700 15px 'IBM Plex Sans Arabic',sans-serif;cursor:pointer;box-shadow:0 6px 22px #0e2a3b40;border:2px solid var(--org)}
 .mc-fab:hover{background:var(--navy2)}
 .mc-fab:focus-visible,.mc-chip:focus-visible,.mc-ic:focus-visible{outline:3px solid var(--org);outline-offset:2px}
 #mchat.open .mc-fab{background:var(--org);color:#1d1306}
@@ -34,10 +34,10 @@
 .mc-src{font-size:11.5px;font-weight:700;border-radius:999px;padding:1px 9px;background:#ece6da;color:var(--mute)}
 .mc-src-sim{background:#fdebd6;color:var(--org-ink)}.mc-src-real{background:#e2f1e6;color:var(--green)}.mc-src-lib{background:#e3eef8;color:#1d4e75}
 .mc-chips{display:flex;gap:6px;overflow-x:auto;padding:8px 12px 2px;scrollbar-width:thin}
-.mc-chip{flex:0 0 auto;background:#fff;border:1px solid var(--line);color:var(--navy);border-radius:999px;padding:6px 12px;font:600 13px Tajawal,"Segoe UI",sans-serif;cursor:pointer;white-space:nowrap}
+.mc-chip{flex:0 0 auto;background:#fff;border:1px solid var(--line);color:var(--navy);border-radius:999px;padding:6px 12px;font:600 13px 'IBM Plex Sans Arabic',sans-serif;cursor:pointer;white-space:nowrap}
 .mc-chip:hover{border-color:var(--org);background:#fff7ee}
 .mc-form{display:flex;gap:8px;padding:10px 12px 12px;align-items:flex-end}
-.mc-form textarea{flex:1;resize:none;min-height:42px;max-height:120px;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:15px/1.5 Tajawal,"Segoe UI",sans-serif;background:#fff;margin:0}
+.mc-form textarea{flex:1;resize:none;min-height:42px;max-height:120px;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:15px/1.5 'IBM Plex Sans Arabic',sans-serif;background:#fff;margin:0}
 .mc-form textarea:focus{outline:2px solid var(--teal2);border-color:var(--teal2)}
 .mc-form .btn{min-height:42px}
 /* cards */
@@ -77,10 +77,32 @@
 @media print{#mchat{display:none!important}}
 .mc-choose{display:flex;flex-direction:column;gap:6px;padding:8px}
 .mc-opt{display:flex;align-items:center;gap:8px;width:100%;text-align:right;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 10px;
-  font:600 14px Tajawal,"Segoe UI",sans-serif;color:var(--navy);cursor:pointer}
+  font:600 14px 'IBM Plex Sans Arabic',sans-serif;color:var(--navy);cursor:pointer}
 .mc-opt:hover{border-color:var(--org);background:#fff7ee}
 .mc-opt:focus-visible{outline:3px solid var(--org);outline-offset:2px}
 .mc-opt .mc-opt-l{flex:1}.mc-opt small{color:var(--mute)}.mc-opt .b{flex:0 0 auto;font-size:11px}
 .mc-opt.all{background:var(--navy);color:#fff;border-color:var(--navy)}
 .mc-opt.all:hover{background:var(--navy2)}
 .mc-opt-ic{font-size:15px;color:var(--org)}
+/* redesign: neutral surfaces; the rail's «مساعد مِسبار» button opens the drawer on wide screens, the floating button stays on phones */
+.mc-fab{border:0;box-shadow:0 4px 16px #0b223340;border-radius:999px}
+#mchat.open .mc-fab{background:var(--navy-700);color:#fff}
+@media (min-width:768px){.mc-fab{display:none}.mc-panel{bottom:20px;left:20px;height:min(720px,calc(100vh - 40px))}}
+.mc-panel{background:var(--ground);border-color:var(--line);border-radius:8px;box-shadow:0 18px 50px #0b223338}
+.mc-head{background:var(--navy-900)}
+.mc-note{background:var(--st-yellow-bg);color:var(--st-yellow-tx)}
+.mc-bubble{border-radius:8px}
+.mc-msg.bot .mc-bubble{background:#fff;border-color:var(--line)}
+.mc-chip{border-color:var(--line);color:var(--ink);border-radius:999px}
+.mc-chip:hover,.mc-opt:hover{border-color:var(--navy-900);background:var(--sunken)}
+.mc-card{border-radius:6px;border-color:var(--line)}
+.mc-report,.mc-notice,.mc-monthly,.mc-incident,.mc-cause.top{border:1px solid var(--line);border-inline-start:4px solid var(--p1)}
+.mc-pdf{background:var(--navy-900);color:#fff}
+.mc-src{background:var(--sunken);color:var(--ink-2)}
+.mc-src-sim{background:#FFF9EA;color:#7A5300;border:1px dashed #A8843A}.mc-src-real{background:#EAF4F5;color:#0B5763}.mc-src-lib{background:var(--st-maint-bg);color:var(--st-maint-tx)}
+.mc-h,.mc-sub{color:var(--p1)}
+.mc-t th{background:var(--sunken);font-weight:600}
+.mc-kpi{background:#fff;border-radius:6px}
+.mc-fab:focus-visible,.mc-chip:focus-visible,.mc-ic:focus-visible,.mc-opt:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.mc-opt-ic{color:var(--p1)}
+.mc-form textarea:focus{outline:2px solid var(--link);border-color:var(--link)}

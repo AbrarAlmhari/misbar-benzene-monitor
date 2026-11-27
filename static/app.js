@@ -1,16 +1,35 @@
 /* مِسبار — واجهة المستخدم (بدون مكتبات) */
 (() => {
 const $ = s => document.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num = (x, d = 0) => x == null || isNaN(x) ? "—" : Number(x).toLocaleString("en-US", {maximumFractionDigits: d, minimumFractionDigits: d});
 const pct = (x, d = 0) => x == null || isNaN(x) ? "—" : num(x * 100, d) + "%";
 const dt = s => s ? String(s).replace("T", " ").slice(0, 16) : "—";
+/* bidi: a number (already formatted) + unit in one LTR-isolated run, so "0.12 ppb" never flips to "ppb 0.12" */
+const vu = (v, unit = "") => `<bdi class="vu" dir="ltr">${v}${unit ? `<span class="u"> ${unit}</span>` : ""}</bdi>`;
+const dv = s => vu(dt(s));
 const LV = {green:"أخضر", yellow:"أصفر · إنذار مبكر", red:"أحمر · بلاغ", purple:"طوارئ", inconclusive:"غير حاسم", maintenance:"صيانة", none:"لا توجد قراءات", info:"معلومة"};
 const FST = {pending:"قيد المراجعة", active:"مفعّلة", rejected:"مرفوضة", suspended:"موقوفة"};
 const CST = {open:"مفتوح", acknowledged:"تم التأكيد", action:"تم الإجراء", verifying:"قيد التحقق", closed:"مغلق"};
 const ROLE = {admin:"مدير النظام", etma:"منسق ETMA", manager:"مدير منشأة", engineer:"مهندس بيئة", auditor:"مدقق"};
-const badge = (k, map = LV) => `<span class="b b-${esc(k)}">${esc(map[k] || k)}</span>`;
-let ME = null, META = null, TIMER = null;
+const SEV = {high: "مرتفعة", medium: "متوسطة", low: "منخفضة"};
+const OPS = ["admin", "etma", "auditor"];
+const tag = (k, map = LV, extra = "") => `<span class="tag t-${esc(k)} ${extra}">${esc(map[k] || k)}</span>`;
+const badge = tag;
+const sevTag = (sev, label) => `<span class="tag sev-${esc(sev)}">${esc(label)}</span>`;
+const PROV = {sim: "قراءات محاكاة", real: "قياس حقيقي · EPA", model: "◇ تقدير النموذج", valid: "○ تحقق لاحق", derived: "مشتق", rule: "قواعد المحرك"};
+const prov = (k, t) => `<span class="prov ${k}">${esc(t || PROV[k])}</span>`;
+const STC = {green: "#2E7D4F", yellow: "#D9A400", red: "#B23A2F", purple: "#6B2F7A", inconclusive: "#8C969D", maintenance: "#1D5FA8", none: "#DCDFDA"};
+const ROLE_IS = r => ME && ME.user.role === r, role = () => ME ? ME.user.role : "", isOps = () => OPS.includes(role());
+const can = {   // mirrors need() in server.py; the server still enforces every rule
+  approve: () => ["etma", "admin"].includes(role()), maint: () => ["manager", "engineer", "admin"].includes(role()),
+  ack: () => ["manager", "engineer", "admin"].includes(role()), close: () => ["etma", "admin"].includes(role()),
+  editFac: () => ["manager", "admin"].includes(role()), sensors: () => ["admin", "etma"].includes(role()),
+  demo: () => ["admin", "etma"].includes(role()), bypass: () => role() === "admin", notice: () => ["admin", "etma"].includes(role()),
+  outbox: () => ["admin", "etma"].includes(role()), audit: () => ["admin", "auditor"].includes(role()), users: () => role() === "admin",
+};
+let ME = null, META = null, TIMER = null, ANIM = null, CACHE = new Map(), CLOCK = null;
 
 async function api(path, opt = {}) {
   const o = {method: opt.method || "GET", headers: {}, credentials: "same-origin"};
@@ -20,12 +39,73 @@ async function api(path, opt = {}) {
   if (!r.ok) { if (r.status === 401 && ME && !path.startsWith("login")) { ME = null; go("login"); } throw new Error(j.error || "خطأ"); }
   return j;
 }
-function toast(t) { const e = $("#toast"); e.textContent = t; e.hidden = false; clearTimeout(e._t); e._t = setTimeout(() => e.hidden = true, 3200); }
-function modal(html) { $("#modal-body").innerHTML = html; $("#modal").hidden = false; }
-function closeModal() { $("#modal").hidden = true; }
+/* GET once per render: the shell and the page share the same calls */
+function get(path) { if (!CACHE.has(path)) CACHE.set(path, api(path).catch(e => { CACHE.delete(path); throw e; })); return CACHE.get(path); }
+function toast(t) { const e = $("#toast"); e.textContent = t; e.hidden = false; e.setAttribute("role", "status"); clearTimeout(e._t); e._t = setTimeout(() => e.hidden = true, 3200); }
+
+/* ---- side panel: modal(html) / closeModal() keep their signatures; rendered as a panel sliding from the left edge ---- */
+let PANEL_RET = null;
+function modal(html) {
+  const m = $("#modal"), body = $("#modal-body");
+  if (m.hidden) PANEL_RET = document.activeElement;
+  let h = html.trim(), title = "";
+  const t = h.match(/^<h2[^>]*>([\s\S]*?)<\/h2>/);
+  if (t) { title = t[1]; h = h.slice(t[0].length); }
+  body.innerHTML = `<div class="sp-head"><h2 id="sp-title">${title}</h2><button type="button" class="sp-close" data-close aria-label="إغلاق اللوحة">✕</button></div>${h}`;
+  const box = m.querySelector(".modal-box");
+  box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "sp-title"); box.tabIndex = -1;
+  m.hidden = false;
+  body.querySelectorAll("[data-close]").forEach(b => b.onclick = closeModal);
+  const f = body.querySelector("input:not([type=hidden]),select,textarea") || body.querySelector(".sp-close");
+  setTimeout(() => f && f.focus(), 30);
+}
+function closeModal() {
+  const m = $("#modal"); if (m.hidden) return;
+  m.hidden = true; $("#modal-body").innerHTML = "";
+  if (PANEL_RET && document.contains(PANEL_RET)) PANEL_RET.focus(); PANEL_RET = null;
+}
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
+addEventListener("keydown", e => {
+  const m = $("#modal"); if (m.hidden) return;
+  if (e.key === "Escape") { e.stopImmediatePropagation(); closeModal(); return; }
+  if (e.key === "Tab") {   // keep focus inside the panel
+    const f = $$('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])', m).filter(x => x.getClientRects().length);
+    if (!f.length) return;
+    const a = f[0], z = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+    else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+    else if (!m.contains(document.activeElement)) { e.preventDefault(); a.focus(); }
+  }
+});
 function go(h) { if (location.hash !== "#" + h) location.hash = h; else route(); }
 function form(el) { const o = {}; new FormData(el).forEach((v, k) => o[k] = typeof v === "string" ? v.trim() : v); el.querySelectorAll("input[type=checkbox]").forEach(c => o[c.name] = c.checked); return o; }
+const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (x) { toast(x.message); } };
+
+/* ------------------------- shared components ------------------------- */
+/* verdict strip: status tag + sentence + reason + since-when, coloured inline-start border */
+function verdictStrip(st, sentence, why, since, tagHtml, actions = "") {
+  return `<div class="verdict vc-${esc(st)}">${tagHtml || tag(st)}<div class="vt"><span class="big">${sentence}</span>${why ? `<span class="why">${why}</span>` : ""}${since ? `<span class="since">${since}</span>` : ""}</div>${actions}</div>`;
+}
+/* threshold meter: bar + black threshold ticks + scale label. v = ratio, max = scale end */
+function tmeter(v, max, ticks = [], label = "", cls = "") {
+  const w = v == null || isNaN(v) ? 0 : Math.max(0, Math.min(100, v / max * 100));
+  return `<div class="tm" role="img" aria-label="${esc(label)}"><div class="bar"><i class="${cls}" style="width:${w}%"></i>${ticks.map(t => `<b style="inset-inline-start:${t / max * 100}%" title="${pct(t)}"></b>`).join("")}</div>
+  <div class="sc"><span>${ticks.map(t => pct(t)).join(" · ")}</span><span>${esc(label)}</span></div></div>`;
+}
+function panel(title, body, opt = {}) {
+  return `<section class="panel ${opt.cls || ""}" ${opt.id ? `id="${opt.id}"` : ""}><div class="ph"><h2>${title}</h2>${opt.meta ? `<span class="meta">${opt.meta}</span>` : ""}${opt.act ? `<div class="act">${opt.act}</div>` : ""}</div>
+  <div class="pb" ${opt.pad === false ? 'style="padding:0"' : ""}>${body}</div>${opt.foot ? `<div class="pf">${opt.foot}</div>` : ""}</section>`;
+}
+const empty = (t, plain) => `<div class="empty ${plain ? "plain" : ""}">${t}</div>`;
+const src = t => `<div class="src">المصدر: ${t}</div>`;
+const segm = (id, opts, cur, aria) => `<div class="seg" role="group" aria-label="${esc(aria || "")}" id="${id}">${opts.map(([v, t]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${t}</button>`).join("")}</div>`;
+function onSeg(id, fn) { const g = document.getElementById(id); if (g) g.querySelectorAll("button").forEach(b => b.onclick = () => fn(b.dataset.v)); }
+const addH = (iso, h) => { const d = new Date(String(iso).slice(0, 19) + "Z"); d.setUTCHours(d.getUTCHours() + h); return d.toISOString().slice(0, 16); };
+const hDiff = (a, b) => (new Date(String(a).slice(0, 19) + "Z") - new Date(String(b).slice(0, 19) + "Z")) / 3600000;
+const dur = h => { if (h == null || isNaN(h)) return "—"; const s = h < 0 ? "−" : ""; h = Math.abs(h); const H = Math.floor(h), M = Math.round((h - H) * 60); return `${s}${H} س${M ? ` ${M} د` : ""}`; };
+/* status sentences from v5 (unchanged) */
+const MSG = {green: "الجهاز يشيل البنزين بشكل سليم.", yellow: "إنذار مبكر: الكربون قريب يتشبع أو البنزين بعد الجهاز بدأ يرتفع.", red: "الجهاز أضاف بنزين أو المدخنة فوق حد التصريح. تم فتح بلاغ عند المنشأة وETMA.",
+  purple: "طوارئ: الجهاز ما يعالج الهواء. طبقوا خطة الطوارئ وبلّغوا المركز الوطني فورًا.", inconclusive: "القراءة غير صالحة (خط العينة أو الحساس). ما نطلق حكم.", maintenance: "الجهاز في وضع الصيانة. التنبيهات موقوفة.", none: "ما وصلت قراءات بعد."};
 
 const LOGO = `<svg width="30" height="30" viewBox="0 0 240 240" aria-hidden="true"><polygon points="120,36 192.7,78 192.7,162 120,204 47.3,162 47.3,78" fill="none" stroke="#F3EFE6" stroke-width="14"/><circle cx="120" cy="120" r="40" fill="none" stroke="#6FC1B3" stroke-width="12"/><line x1="234" y1="120" x2="166" y2="120" stroke="#E9A65C" stroke-width="12"/><circle cx="120" cy="120" r="13" fill="#E9A65C"/><path d="M74 120 H58 L50 94 L42 146 L34 120 H6" fill="none" stroke="#E9A65C" stroke-width="10"/></svg>`;
 
@@ -77,27 +157,73 @@ function pageRegister() {
 
 /* ------------------------- shell ------------------------- */
 async function loadMe() { try { ME = await api("me"); } catch { ME = null; } }
+const IC = {
+  home: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>`,
+  fac: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 21V9l6 4V9l6 4V5h6v16z"/></svg>`,
+  station: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg>`,
+  reports: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 2h9l5 5v15H6z"/><path d="M9 12h7M9 16h7M14 2v5h5"/></svg>`,
+  gov: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/></svg>`,
+  chat: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 4h16v12H8l-4 4z"/></svg>`,
+  bell: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg>`,
+  menu: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>`,
+};
+const facActive = () => isOps() || (ME.facility && ME.facility.status === "active");
 function navItems() {
-  const r = ME.user.role;
-  if (["admin", "etma", "auditor"].includes(r)) return [["home","نظرة عامة"],["facilities","المنشآت"],["cases","البلاغات"],["station","محطة الرصد (AI)"],["reports","التقارير"],["notifications","التنبيهات"],
-    ...(r !== "auditor" ? [["outbox","الرسائل المرسلة"]] : []), ...(r !== "etma" ? [["audit","سجل التدقيق"]] : []), ...(r === "admin" ? [["users","المستخدمين"]] : [])];
-  return [["home","لوحة المنشأة"],["cases","البلاغات"],["facility","بيانات المنشأة"],["station","محطة الرصد (AI)"],["reports","التقارير"],["notifications","التنبيهات"]];
+  const r = role();
+  if (OPS.includes(r)) return [["home", "نظرة عامة", IC.home], ["facilities", "المنشآت", IC.fac], ["station", "محطة الرصد", IC.station], ["reports", "التقارير والتحليلات", IC.reports], ["grp", "الإدارة"], ["governance", "إدارة النظام والحوكمة", IC.gov]];
+  if (!facActive()) return [["home", "حالة الطلب", IC.home]];
+  return [["home", "نظرة عامة", IC.home], ["facility", "منشأتي", IC.fac], ["station", "محطة الرصد", IC.station], ["reports", "التقارير والتحليلات", IC.reports]];
 }
-async function shell(active, title, inner) {
-  let unread = 0;
-  try { const n = await api("notifications"); unread = n.filter(x => !x.read).length; } catch {}
-  const f = ME.facility;
-  $("#app").innerHTML = `<div class="top"><a class="brand" href="#home">${LOGO}<span>مِسبار<small>نظام التحقق من أجهزة معالجة الهواء</small></span></a>
-  <span class="sim">بيانات محاكاة</span><span class="sp"></span>
-  <span class="who">${esc(ME.user.name)} · ${ROLE[ME.user.role]}${f ? `<br>${esc(f.name)} ${f.code ? `(${esc(f.code)})` : ""}` : ""}</span>
-  <button class="iconbtn" id="bell" title="التنبيهات">🔔${unread ? `<span class="dot">${unread}</span>` : ""}</button>
-  <button class="iconbtn" id="pw">كلمة المرور</button><button class="iconbtn" id="out">خروج</button></div>
-  <div class="shell"><nav class="side">${navItems().map(([h, t]) => `<a href="#${h}" class="${active === h ? "on" : ""}">${t}</a>`).join("")}</nav>
-  <main class="main">${title ? `<h1>${title}</h1>` : ""}${inner}</main></div>`;
-  $("#bell").onclick = () => go("notifications");
-  $("#out").onclick = async () => { await api("logout", {method: "POST", body: {}}); ME = null; go("login"); };
-  $("#pw").onclick = () => { modal(`<h2>تغيير كلمة المرور</h2><form id="pf"><label>الحالية<input type="password" name="old" required></label><label>الجديدة<input type="password" name="new" minlength="8" required></label><div class="err" id="pe"></div><button class="btn">حفظ</button> <button type="button" class="btn sec" onclick="document.getElementById('modal').hidden=true">إلغاء</button></form>`);
+/* demo clock = latest device reading the account can see (the same MAX(last_seen) the AI uses) */
+async function demoClock() {
+  try { const fs = await get("facilities"); let t = null; fs.forEach(f => (f.sensors || []).forEach(s => { if (s.last_seen && (!t || s.last_seen > t)) t = s.last_seen; })); CLOCK = t; } catch { CLOCK = null; }
+  return CLOCK;
+}
+/* shell(active, title, inner, opt): opt = {controls, tabs, crumbs, sim:false} */
+async function shell(active, title, inner, opt = {}) {
+  let unread = 0, openN = 0;
+  const [n, cs] = await Promise.all([get("notifications").catch(() => []), facActive() ? get("cases").catch(() => []) : []]);
+  unread = n.filter(x => !x.read).length; openN = cs.filter(c => c.status !== "closed").length;
+  if (facActive()) await demoClock();
+  const f = ME.facility, u = ME.user;
+  const showSim = opt.sim !== false && facActive();
+  $("#app").innerHTML = `<div class="app">
+  <aside class="rail" id="rail" aria-label="القائمة الرئيسية"><a class="brand" href="#home">${LOGO}<span><b>مِسبار</b><small>التحقق من أجهزة معالجة الهواء</small></span></a>
+  <nav class="side">${navItems().map(([h, t, ic]) => h === "grp" ? `<div class="grp">${t}</div>` : `<a href="#${h}" class="${active === h ? "on" : ""}" ${active === h ? 'aria-current="page"' : ""} title="${t}">${ic}<span class="lb">${t}</span>${h === "home" && openN && facActive() ? `<span class="cnt" aria-label="${openN} بلاغ مفتوح">${openN}</span>` : ""}</a>`).join("")}</nav>
+  <div class="sp"></div>
+  ${facActive() ? `<button type="button" class="rail-btn" id="rail-chat" title="مساعد مِسبار">${IC.chat}<span class="lb">مساعد مِسبار</span></button>` : ""}
+  <div class="acct"><button type="button" id="acct-btn" aria-haspopup="menu" aria-expanded="false" title="${esc(u.name)}"><span class="av" aria-hidden="true">${esc((u.name || "؟").trim().charAt(0))}</span>
+  <span class="who"><b>${esc(u.name)}</b><small>${ROLE[u.role]}${f && f.name ? ` · ${esc(f.name.split(" — ")[0])}` : ""}</small></span></button>
+  <div class="acct-menu" id="acct-menu" role="menu" hidden><button type="button" role="menuitem" id="acct-pw">تغيير كلمة المرور</button><button type="button" role="menuitem" id="acct-out">تسجيل الخروج</button></div></div></aside>
+  <div class="work"><header class="top"><button type="button" class="iconbtn menu-btn" id="menu-btn" aria-label="القائمة" aria-controls="rail" aria-expanded="false">${IC.menu}</button>
+  <div class="ttl">${opt.crumbs ? `<nav class="crumbs" aria-label="مسار التنقل">${opt.crumbs}</nav>` : ""}<h1>${title}</h1></div>
+  ${opt.controls ? `<div class="ctl">${opt.controls}</div>` : ""}<span class="sp"></span>
+  ${showSim ? `<span class="simchip" title="قراءات أجهزة مِسبار في هذا النموذج الأولي محاكاة">قراءات الأجهزة: محاكاة</span>` : ""}
+  ${CLOCK ? `<span class="clock">ساعة العرض ${vu(`<b>${dt(CLOCK)}</b>`)}</span>` : ""}
+  <button type="button" class="iconbtn" id="bell" aria-label="التنبيهات${unread ? ` (${unread} غير مقروءة)` : ""}" title="التنبيهات">${IC.bell}${unread ? `<span class="dot">${unread}</span>` : ""}</button></header>
+  ${opt.tabs ? `<nav class="tabsbar" aria-label="أقسام الصفحة">${opt.tabs}</nav>` : ""}
+  <main class="main" id="main">${inner}</main></div></div>`;
+  $("#bell").onclick = () => showNotifications();
+  const mb = $("#menu-btn"), rail = $("#rail");
+  mb.onclick = () => { const o = !rail.classList.contains("open"); rail.classList.toggle("open", o); mb.setAttribute("aria-expanded", o); };
+  rail.querySelectorAll(".side a").forEach(a => a.addEventListener("click", () => rail.classList.remove("open")));
+  if ($("#rail-chat")) $("#rail-chat").onclick = () => { const fab = document.getElementById("mc-fab"); if (fab) fab.click(); };
+  const ab = $("#acct-btn"), am = $("#acct-menu");
+  ab.onclick = e => { e.stopPropagation(); am.hidden = !am.hidden; ab.setAttribute("aria-expanded", !am.hidden); if (!am.hidden) $("#acct-pw").focus(); };
+  am.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); am.hidden = true; ab.setAttribute("aria-expanded", "false"); ab.focus(); } });
+  $("#acct-out").onclick = async () => { await api("logout", {method: "POST", body: {}}); ME = null; go("login"); };
+  $("#acct-pw").onclick = () => { am.hidden = true; modal(`<h2>تغيير كلمة المرور</h2><form id="pf"><label>كلمة المرور الحالية<input type="password" name="old" required autocomplete="current-password"></label><label>كلمة المرور الجديدة (8 خانات على الأقل)<input type="password" name="new" minlength="8" required autocomplete="new-password"></label><div class="err" id="pe"></div><div class="row"><button class="btn">حفظ</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
     $("#pf").onsubmit = async e => { e.preventDefault(); try { await api("password", {body: form(e.target)}); closeModal(); toast("تم تغيير كلمة المرور"); } catch (x) { $("#pe").textContent = x.message; } }; };
+}
+document.addEventListener("click", e => { const am = $("#acct-menu"); if (am && !am.hidden && !e.target.closest(".acct")) { am.hidden = true; const b = $("#acct-btn"); if (b) b.setAttribute("aria-expanded", "false"); } });
+/* bell → notifications side panel (same data and same mark-as-read call as the old page) */
+async function showNotifications() {
+  const n = await api("notifications").catch(e => { toast(e.message); return null; }); if (!n) return;
+  modal(`<h2>التنبيهات</h2><p class="sub">الأحدث أولًا · ${n.filter(x => !x.read).length} غير مقروءة</p>
+  ${n.map(x => `<div class="notif ${x.read ? "" : "unread"}">${tag(x.level)}<div class="tx"><div>${esc(x.text)}</div><small class="mut">${dv(x.ts)}${x.case_id ? ` · <a href="#case-${x.case_id}" data-close>فتح البلاغ</a>` : ""}</small></div></div>`).join("") || empty("لا توجد تنبيهات.")}`);
+  $$("#modal-body a[data-close]").forEach(a => a.addEventListener("click", () => closeModal()));
+  const ids = n.filter(x => !x.read).map(x => x.id);
+  if (ids.length) api("notifications/read", {body: {ids}}).then(() => { const d = $("#bell .dot"); if (d) d.remove(); CACHE.delete("notifications"); }).catch(() => {});
 }
 
 /* ------------------------- chart ------------------------- */
@@ -457,53 +583,55 @@ async function pageReports() {
     <p class="sub">بيانات محاكاة. التقرير يُرسل للمنشأة وETMA، وETMA تضمّنه في تقريرها الدوري للجهة الرقابية.</p></div>`; };
   $("#rf").requestSubmit();
 }
-async function pageNotifications() {
-  const n = await api("notifications");
-  await shell("notifications", "التنبيهات", `<div class="card">${n.map(x => `<div class="notif ${x.read ? "" : "unread"}">${badge(x.level)}<div><div>${esc(x.text)}</div><small class="sub">${dt(x.ts)} ${x.case_id ? `· <a href="#case-${x.case_id}">فتح البلاغ</a>` : ""}</small></div></div>`).join("") || "<p class='sub'>ما فيه تنبيهات.</p>"}</div>`);
-  const ids = n.filter(x => !x.read).map(x => x.id); if (ids.length) api("notifications/read", {body: {ids}});
+async function pageGov(tab) {
+  const tabs = GOV_TABS(); if (!tabs.length) return pageHome();
+  if (!tabs.find(t => t[0] === tab)) tab = tabs[0][0];
+  return tab === "users" ? pageUsers() : tab === "audit" ? pageAudit() : pageOutbox();
 }
 async function pageOutbox() {
   const o = await api("outbox"); const CH = {sms: "رسالة نصية", email: "بريد", voice: "اتصال آلي", beacon: "إشارة ضوئية"};
-  await shell("outbox", "الرسائل المرسلة", `<p class="sub">في النسخة التجريبية القنوات محاكاة: الرسائل تنسجل هنا بدل ما تنرسل فعليًا. في التشغيل الحقيقي تتربط بمزود رسائل وبريد.</p>
+  await shell("governance", "الرسائل المرسلة", `<p class="sub">في النسخة التجريبية القنوات محاكاة: الرسائل تنسجل هنا بدل ما تنرسل فعليًا. في التشغيل الحقيقي تتربط بمزود رسائل وبريد.</p>
   <div class="card scroll"><table><tr><th>الوقت</th><th>القناة</th><th>إلى</th><th>النص</th></tr>${o.map(x => `<tr><td>${dt(x.ts)}</td><td>${CH[x.channel] || esc(x.channel)}</td><td class="mono">${esc(x.recipient)}</td><td>${esc(x.text)}</td></tr>`).join("")}</table></div>`);
 }
 async function pageAudit() {
   const a = await api("audit");
-  await shell("audit", "سجل التدقيق", `<div class="card scroll"><table><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr>${a.map(x => `<tr><td>${dt(x.ts)}</td><td class="mono">${esc(x.email || "")}</td><td>${esc(x.action)}</td><td>${esc(x.detail)}</td></tr>`).join("")}</table></div>`);
+  await shell("governance", "سجل التدقيق", `<div class="card scroll"><table><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr>${a.map(x => `<tr><td>${dt(x.ts)}</td><td class="mono">${esc(x.email || "")}</td><td>${esc(x.action)}</td><td>${esc(x.detail)}</td></tr>`).join("")}</table></div>`);
 }
 async function pageUsers() {
   const us = await api("users");
-  await shell("users", "المستخدمين", `<div class="card scroll"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>المنشأة</th><th>أُنشئ</th></tr>${us.map(x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.email)}</td><td>${ROLE[x.role]}</td><td>${esc(x.facility_id || "—")}</td><td>${dt(x.created_at)}</td></tr>`).join("")}</table></div>`);
+  await shell("governance", "المستخدمين", `<div class="card scroll"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>المنشأة</th><th>أُنشئ</th></tr>${us.map(x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.email)}</td><td>${ROLE[x.role]}</td><td>${esc(x.facility_id || "—")}</td><td>${dt(x.created_at)}</td></tr>`).join("")}</table></div>`);
 }
 
 /* ------------------------- router ------------------------- */
+/* re-render every 6 s while the demo clock runs; skipped while a side panel is open (#modal not hidden) */
 function autoRefresh() {
   clearInterval(TIMER);
-  TIMER = setInterval(async () => { const d = await api("demo/status").catch(() => ({})); if (d.running && $("#modal").hidden && document.visibilityState === "visible") { const y = scrollY; await route(); scrollTo(0, y); } }, 6000);
+  TIMER = setInterval(async () => { const d = await api("demo/status").catch(() => ({})); if (d.running && $("#modal").hidden && document.visibilityState === "visible" && !$("#mtour:not([hidden])")) { const y = scrollY; await route(true); scrollTo(0, y); } }, 6000);
 }
-async function route() {
-  clearInterval(TIMER); closeModal();
+const GOV_TABS = () => [["users", "المستخدمون والصلاحيات", can.users()], ["audit", "سجل التدقيق", can.audit()], ["comms", "سجل التواصل", can.outbox()]].filter(t => t[2]);
+let ROUTING = false;
+async function route(refresh) {
+  clearInterval(TIMER); clearInterval(ANIM); if (!refresh) closeModal(); CACHE = new Map();
   if (!META) META = await api("meta");
-  const h = (location.hash || "#home").slice(1);
+  const h = decodeURIComponent((location.hash || "#home").slice(1));
   if (h === "register") return pageRegister();
   if (!ME) await loadMe();
   if (!ME) return pageLogin();
   try {
-    if (h === "login" || h === "home") return await pageHome();
+    if (h === "login" || h === "home" || !facActive()) return await pageHome();
+    if (h === "notifications") { await pageHome(); return showNotifications(); }        // old page → bell panel over the overview
     if (h === "facilities") return await pageFacilities();
-    if (h === "facility") return await pageFacility();
-    if (h.startsWith("fac-")) return await pageFacility(+h.slice(4));
+    if (h === "facility" || h.startsWith("facility/")) return await pageFacility(null, h.split("/")[1]);
+    if (h.startsWith("fac-")) return await pageFacility(parseInt(h.slice(4)), h.split("/")[1]);
     if (h === "cases") return await pageCases();
     if (h.startsWith("case-")) return await pageCase(+h.slice(5));
     if (h.startsWith("incident-")) return await pageIncident(+h.slice(9));
-    if (h === "station") return await pageStation();
+    if (h === "station" || h.startsWith("station/")) return await pageStation(h.split("/")[1] || "monitor");
     if (h === "reports") return await pageReports();
-    if (h === "notifications") return await pageNotifications();
-    if (h === "outbox") return await pageOutbox();
-    if (h === "audit") return await pageAudit();
-    if (h === "users") return await pageUsers();
+    const gov = {users: "users", audit: "audit", outbox: "comms"}[h] || (h.startsWith("governance") ? (h.split("/")[1] || "") : null);
+    if (gov != null) return await pageGov(gov);
     return await pageHome();
-  } catch (e) { toast(e.message); }
+  } catch (e) { console.error(e); toast(e.message); }
 }
 addEventListener("hashchange", () => route());
 route();
