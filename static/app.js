@@ -89,8 +89,8 @@ function verdictStrip(st, sentence, why, since, tagHtml, actions = "") {
 /* threshold meter: bar + black threshold ticks + scale label. v = ratio, max = scale end */
 function tmeter(v, max, ticks = [], label = "", cls = "") {
   const w = v == null || isNaN(v) ? 0 : Math.max(0, Math.min(100, v / max * 100));
-  return `<div class="tm" role="img" aria-label="${esc(label)}"><div class="bar"><i class="${cls}" style="width:${w}%"></i>${ticks.map(t => `<b style="inset-inline-start:${t / max * 100}%" title="${pct(t)}"></b>`).join("")}</div>
-  <div class="sc"><span>${ticks.map(t => pct(t)).join(" · ")}</span><span>${esc(label)}</span></div></div>`;
+  return `<div class="tm" role="img" aria-label="${esc(label || "مقياس")}: ${v == null ? "—" : pct(v, 1)}"><div class="bar"><i class="${cls}" style="width:${w}%"></i>${ticks.map(t => `<b style="inset-inline-start:${t / max * 100}%"></b>`).join("")}</div>
+  <div class="sc">${ticks.map(t => `<span style="inset-inline-start:${t / max * 100}%">${vu(pct(t))}</span>`).join("")}</div>${label ? `<div class="cap">${esc(label)}</div>` : ""}</div>`;
 }
 function panel(title, body, opt = {}) {
   return `<section class="panel ${opt.cls || ""}" ${opt.id ? `id="${opt.id}"` : ""}><div class="ph"><h2>${title}</h2>${opt.meta ? `<span class="meta">${opt.meta}</span>` : ""}${opt.act ? `<div class="act">${opt.act}</div>` : ""}</div>
@@ -226,151 +226,328 @@ async function showNotifications() {
   if (ids.length) api("notifications/read", {body: {ids}}).then(() => { const d = $("#bell .dot"); if (d) d.remove(); CACHE.delete("notifications"); }).catch(() => {});
 }
 
-/* ------------------------- chart ------------------------- */
-function chart(el, hourly) {
+/* ------------------------- charts (SVG, no libraries) ------------------------- */
+function niceMax(v) { if (!(v > 0)) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; }
+const tms = t => Date.parse(String(t).slice(0, 16).replace(" ", "T") + ":00Z");
+const tlab = t => String(t).slice(5, 16).replace("T", " ");
+const fmtTick = v => v === 0 ? "0" : v >= 100 ? num(v) : v >= 10 ? num(v, 0) : v >= 1 ? num(v, 1) : num(v, 2);
+let CHARTS = [];
+function drawCharts() { CHARTS.forEach(c => { const el = document.getElementById(c.id); if (el) { el._c = c; c.fn(el, c.data, c.opt); } }); CHARTS = []; }
+function mount(id, fn, data, opt = {}) { CHARTS.push({id, fn, data, opt}); return id; }
+function observe(el, draw) { draw(); if (!el._ro) { el._ro = new ResizeObserver(() => el._draw && el._draw()); el._ro.observe(el); } el._draw = draw; }
+/* Device monitor: P0 and P1 in two stacked panels with their own y-scales, shared time axis, hourly status ribbon under the axis.
+   rows: [{t, b0, b1, status}]; opt: {stepMin: 60, markers: [{i, label, color}], play: index, cap} */
+function devChart(el, rows, opt = {}) {
   const draw = () => {
-    const W = el.clientWidth, H = el.clientHeight; if (!W || !hourly.length) { el.innerHTML = ""; return; }
-    const p = {l: 44, r: 10, t: 10, b: 24}, n = hourly.length;
-    const ymax = Math.max(40, ...hourly.map(h => Math.max(h.b0, h.b1))) * 1.1;
-    const X = i => p.l + i / Math.max(1, n - 1) * (W - p.l - p.r), Y = v => H - p.b - v / ymax * (H - p.t - p.b);
-    const col = {red: "#B23A2F", purple: "#6B2F7A", yellow: "#d9a400"};
-    let bands = ""; hourly.forEach((h, i) => { if (col[h.status]) bands += `<rect x="${X(i) - (W - p.l - p.r) / n / 2}" y="${p.t}" width="${(W - p.l - p.r) / n + 1}" height="${H - p.t - p.b}" fill="${col[h.status]}" opacity=".12"/>`; });
-    const line = k => hourly.map((h, i) => (i ? "L" : "M") + X(i).toFixed(1) + "," + Y(h[k]).toFixed(1)).join("");
-    let ticks = ""; [0, .25, .5, .75, 1].forEach(f => { const v = Math.round(ymax * f); ticks += `<line x1="${p.l}" x2="${W - p.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E2DACB"/><text x="${p.l - 6}" y="${Y(v) + 4}" font-size="11" fill="#5d6b74" text-anchor="end">${v}</text>`; });
-    let xt = ""; if (W > 500) for (let i = 0; i < n; i += Math.max(1, Math.round(n / 6))) xt += `<text x="${X(i)}" y="${H - 6}" font-size="11" fill="#5d6b74" text-anchor="middle">${esc(hourly[i].t.slice(5, 13).replace("T", " "))}</text>`;
-    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="direction:ltr">${bands}${ticks}${xt}<path d="${line("b0")}" fill="none" stroke="#2A7369" stroke-width="2"/><path d="${line("b1")}" fill="none" stroke="#D9822B" stroke-width="2.4"/></svg>`;
+    const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
+    if (!rows || !rows.length) { el.innerHTML = `<div class="empty" style="height:100%;display:grid;place-items:center">لا توجد قراءات في هذه الفترة.</div>`; return; }
+    const p = {l: 52, r: 14, t: 6}, axisH = 20, ribH = 10, gap = 22;
+    const avail = H - p.t - axisH - ribH - gap - 8, h0 = Math.round(avail * 0.42), h1 = avail - h0;
+    const y0top = p.t, y1top = p.t + h0 + gap, ribY = y1top + h1 + 6, axY = ribY + ribH + 14;
+    const stepMs = (opt.stepMin || 60) * 60000, T0 = tms(rows[0].t), TN = tms(rows[rows.length - 1].t) + stepMs;
+    const X = t => p.l + (tms(t) - T0) / Math.max(1, TN - T0) * (W - p.l - p.r), cw = Math.max(1, stepMs / Math.max(1, TN - T0) * (W - p.l - p.r));
+    const m0 = niceMax(Math.max(...rows.map(r => r.b0 || 0)) * 1.05), m1 = niceMax(Math.max(...rows.map(r => r.b1 || 0)) * 1.08);
+    const Y0 = v => y0top + h0 - v / m0 * h0, Y1 = v => y1top + h1 - v / m1 * h1;
+    let s = `<defs><pattern id="hx-${el.id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#C5CAC4" stroke-width="2"/></pattern></defs>`;
+    const grid = (Y, m, top, hh, label, col) => { let g = ""; [0, .5, 1].forEach(f => { const v = m * f, y = Y(v); g += `<line x1="${p.l}" x2="${W - p.r}" y1="${y}" y2="${y}" stroke="${f ? "#E6E8E4" : "#C5CAC4"}"/><text x="${p.l - 6}" y="${y + 4}" font-size="10.5" fill="#5F6B74" text-anchor="end">${fmtTick(v)}</text>`; });
+      return g + `<text x="${W - p.r}" y="${top + 11}" font-size="11" font-weight="600" fill="${col}" text-anchor="start" direction="rtl">${label}</text>`; };
+    s += grid(Y0, m0, y0top, h0, "بنزين قبل الجهاز P0 · ppb", "#46545E") + grid(Y1, m1, y1top, h1, "بنزين بعد الجهاز P1 · ppb", "#0E6B7A");
+    // gaps (missing data): hatched, lines break across them
+    let gaps = "";
+    for (let i = 1; i < rows.length; i++) if (tms(rows[i].t) - tms(rows[i - 1].t) > stepMs * 1.5) {
+      const a = X(rows[i - 1].t) + cw, b = X(rows[i].t);
+      gaps += `<rect x="${a}" y="${y0top}" width="${b - a}" height="${h0}" fill="url(#hx-${el.id})"/><rect x="${a}" y="${y1top}" width="${b - a}" height="${h1}" fill="url(#hx-${el.id})"/>`;
+    }
+    const line = (k, Y) => { let d = "", prev = null; rows.forEach(r => { const v = r[k]; if (v == null) { prev = null; return; } const brk = prev && tms(r.t) - tms(prev.t) > stepMs * 1.5; d += (!prev || brk ? "M" : "L") + (X(r.t) + cw / 2).toFixed(1) + "," + Y(v).toFixed(1); prev = r; }); return d; };
+    s += gaps + `<path d="${line("b0", Y0)}" fill="none" stroke="#8A9BAA" stroke-width="1.8"/><path d="${line("b1", Y1)}" fill="none" stroke="#0E6B7A" stroke-width="2.2"/>`;
+    rows.forEach(r => { s += `<rect x="${X(r.t).toFixed(1)}" y="${ribY}" width="${(cw + .4).toFixed(1)}" height="${ribH}" fill="${STC[r.status] || "#DCDFDA"}"/>`; });
+    const nl = Math.max(2, Math.min(7, Math.floor((W - p.l) / 110)));
+    for (let k = 0; k < nl; k++) { const i = Math.round(k * (rows.length - 1) / (nl - 1)); s += `<text x="${X(rows[i].t) + cw / 2}" y="${axY}" font-size="10.5" fill="#5F6B74" text-anchor="${k === 0 ? "start" : k === nl - 1 ? "end" : "middle"}">${esc(tlab(rows[i].t))}</text>`; }
+    (opt.markers || []).forEach(m => { if (m.i == null || !rows[m.i]) return; const x = X(rows[m.i].t) + cw / 2;
+      s += `<line x1="${x}" x2="${x}" y1="${y0top}" y2="${ribY + ribH}" stroke="${m.color}" stroke-width="1.5" stroke-dasharray="4 3"/><text x="${x - 4}" y="${y1top - 6}" font-size="10.5" font-weight="600" fill="${m.color}" direction="rtl" text-anchor="start">${esc(m.label)}</text>`; });
+    if (opt.play != null && rows[opt.play]) { const r = rows[opt.play], x = X(r.t) + cw / 2;
+      s += `<line x1="${x}" x2="${x}" y1="${y0top}" y2="${ribY + ribH + 2}" stroke="#13222D" stroke-width="2"/><circle cx="${x}" cy="${Y0(r.b0)}" r="4" fill="#8A9BAA" stroke="#fff"/><circle cx="${x}" cy="${Y1(r.b1)}" r="4.5" fill="#0E6B7A" stroke="#fff"/>`; }
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="direction:ltr" role="img" aria-label="${esc(opt.aria || "بنزين قبل الجهاز وبعده: لوحتان بمقياسين منفصلين وشريط حالة كل ساعة")}">${s}</svg>`;
   };
-  draw(); new ResizeObserver(draw).observe(el);
+  observe(el, draw);
+}
+/* small inline P1 trend + ribbon for the status board */
+function sparkSvg(rows) {
+  if (!rows || !rows.length) return "";
+  const W = 150, H = 30, m = Math.max(...rows.map(r => r.b1 || 0)) || 1, n = rows.length;
+  const d = rows.map((r, i) => (i ? "L" : "M") + (i / Math.max(1, n - 1) * W).toFixed(1) + "," + (H - 2 - (r.b1 || 0) / m * (H - 4)).toFixed(1)).join("");
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="direction:ltr" aria-hidden="true"><path d="${d}" fill="none" stroke="#0E6B7A" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+}
+const ribbon = rows => rows && rows.length ? `<div class="ribbon" style="direction:ltr" aria-hidden="true">${rows.map(r => `<i style="background:${STC[r.status] || "#DCDFDA"}"></i>`).join("")}</div>` : `<div class="ribbon empty" aria-hidden="true"></div>`;
+const LEG_DEV = `<div class="legend"><span><i style="--c:#8A9BAA"></i>P0 · قبل الجهاز</span><span><i style="--c:#0E6B7A"></i>P1 · بعد الجهاز</span>
+  <span class="mut">الشريط = حكم كل ساعة:</span>${["green", "yellow", "red", "purple", "inconclusive", "maintenance"].map(k => `<span><i class="sq" style="--c:${STC[k]}"></i>${{green: "سليم", yellow: "إنذار مبكر", red: "بلاغ", purple: "طوارئ", inconclusive: "غير حاسم", maintenance: "صيانة"}[k]}</span>`).join("")}<span><i class="hatch"></i>لا بيانات</span></div>`;
+/* first index of the trailing run with status st */
+function sinceIdx(rows, st) { if (!rows.length || rows[rows.length - 1].status !== st) return -1; let i = rows.length - 1; while (i > 0 && rows[i - 1].status === st) i--; return i; }
+
+/* ------------------------- cases: path, deadlines, actions (shared) ------------------------- */
+const CSTEP = {open: 0, acknowledged: 1, action: 2, verifying: 2, closed: 4};
+function casePath(c) {
+  let cur = CSTEP[c.status] ?? 0; if (c.verified_ts && c.status !== "closed") cur = 3;
+  const L = ["التأكيد", "الإجراء", "تحقق 24س", "الإغلاق"];
+  return `<div class="path" role="img" aria-label="مسار البلاغ: ${L.slice(0, cur).join("، ") || "لم يبدأ"}">${L.map((l, i) => {
+    const late = i === 0 && i === cur && c.esc_manager && !c.ack_ts;
+    return `<span class="${i < cur ? "done" : late ? "late" : i === cur ? "cur" : ""}">${l}${late ? " · متأخر" : ""}</span>`; }).join("")}</div>`;
+}
+const escTxt = c => c.esc_regulator ? `<span class="bad">جاهز للجهة الرقابية</span>` : c.esc_manager ? `<span class="bad">صُعّد للمدير</span>` : "—";
+function nextStep(c) {
+  if (c.status === "open") return {txt: "مطلوب تأكيد الاستلام", late: c.esc_manager ? "تجاوز مهلة الساعة وصُعّد لمدير المنشأة" : "", btn: can.ack() ? ["ack", "تأكيد الاستلام"] : null};
+  if (c.status === "acknowledged") return {txt: "مطلوب تسجيل الإجراء خلال 24 ساعة من الفتح", btn: can.ack() ? ["act", "تسجيل الإجراء"] : null};
+  if (c.verified_ts) return {txt: "اكتمل التحقق 24 ساعة. بانتظار إغلاق ETMA", btn: can.close() ? ["close", "إغلاق البلاغ"] : null};
+  if (c.status === "verifying") return {txt: `قيد التحقق: ${num(c.green_run)} من 288 دورة سليمة`, btn: null};
+  return {txt: CST[c.status] || c.status, btn: null};
+}
+/* buttons and handlers for one case (same endpoints and role rules as v5) */
+function caseButtons(c, opt = {}) {
+  const b = [];
+  if (can.ack() && c.status === "open") b.push(`<button class="btn" data-cact="ack" data-cid="${c.id}">تأكيد الاستلام</button>`);
+  if (can.ack() && ["open", "acknowledged"].includes(c.status)) b.push(`<button class="btn ${c.status === "open" ? "sec" : ""}" data-cact="act" data-cid="${c.id}">تسجيل الإجراء</button>`);
+  if (can.close() && c.status !== "closed") b.push(`<button class="btn ${c.verified_ts ? "" : "crit"}" data-cact="close" data-cid="${c.id}">${c.verified_ts ? "إغلاق البلاغ" : "إغلاق استثنائي…"}</button>`);
+  if (!opt.noNote) b.push(`<button class="btn sec" data-cact="note" data-cid="${c.id}">إضافة ملاحظة</button>`);
+  if (!opt.noReport) b.push(`<a class="btn sec" href="#incident-${c.id}">تقرير الحادثة</a>`);
+  return b.join("");
+}
+function wireCaseActs(root, cases) {
+  const post = async (id, p, b) => { try { await api(`cases/${id}/${p}`, {body: b}); route(); } catch (x) { toast(x.message); } };
+  $$("[data-cact]", root).forEach(btn => btn.onclick = () => {
+    const id = +btn.dataset.cid, c = cases.find(x => x.id === id) || {}, a = btn.dataset.cact;
+    if (a === "ack") { btn.disabled = true; return post(id, "ack", {}); }
+    if (a === "act") { modal(`<h2>تسجيل الإجراء</h2><p class="sub">لو الإجراء تبديل كربون، استخدموا زر "بدء/إنهاء تبديل الكربون" في لوحة الجهاز عشان مِسبار يوقف التنبيهات وقت الصيانة.</p><form id="xf"><label>وش سويتوا؟<textarea name="note" required rows="3"></textarea></label><div class="row"><button class="btn">حفظ</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+      $("#xf").onsubmit = e => { e.preventDefault(); const f = form(e.target); closeModal(); post(id, "action", f); }; return; }
+    if (a === "note") { modal(`<h2>ملاحظة على البلاغ ${esc(c.code || "")}</h2><form id="nf"><label>الملاحظة<textarea name="note" required rows="3"></textarea></label><div class="row"><button class="btn">حفظ</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+      $("#nf").onsubmit = e => { e.preventDefault(); const f = form(e.target); closeModal(); post(id, "note", f); }; return; }
+    if (a === "close") { modal(`<h2>${c.verified_ts ? "إغلاق البلاغ" : "إغلاق استثنائي"}</h2>${c.verified_ts ? "" : `<p class="sub">التحقق 24 ساعة ما اكتمل. الإغلاق الاستثنائي يحتاج سببًا ويُسجَّل في سجل البلاغ.</p>`}<form id="cf"><label>ملاحظة الإغلاق${c.verified_ts ? "" : " (سبب الإغلاق الاستثنائي)"}<textarea name="note" ${c.verified_ts ? "" : "required"} rows="3"></textarea></label><div class="row"><button class="btn ${c.verified_ts ? "" : "crit fill"}">إغلاق</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+      $("#cf").onsubmit = e => { e.preventDefault(); const f = form(e.target); closeModal(); f.force = !c.verified_ts; post(id, "close", f); }; }
+  });
 }
 
-/* ------------------------- sensor dashboard ------------------------- */
-async function sensorBlock(sid, opts = {}) {
-  const d = await api(`sensors/${sid}/series?hours=${opts.hours || 72}`);
-  const L = d.last || {}, S = d.state || {}, st = S.last_status || "none";
-  const msg = {green: "الجهاز يشيل البنزين بشكل سليم.", yellow: "إنذار مبكر: الكربون قريب يتشبع أو البنزين بعد الجهاز بدأ يرتفع.", red: "الجهاز أضاف بنزين أو المدخنة فوق حد التصريح. تم فتح بلاغ عند المنشأة وETMA.",
-    purple: "طوارئ: الجهاز ما يعالج الهواء. طبقوا خطة الطوارئ وبلّغوا المركز الوطني فورًا.", inconclusive: "القراءة غير صالحة (خط العينة أو الحساس). ما نطلق حكم.", maintenance: "الجهاز في وضع الصيانة. التنبيهات موقوفة.", none: "ما وصلت قراءات بعد."}[st];
-  const canMaint = ["manager", "engineer", "admin"].includes(ME.user.role);
-  const yn = S.yn || {}, an = S.anomalies || [], T = d.thresholds, LH = d.last_hours || [];
-  const H = LH.find(h => h.hint !== "inconclusive") || {};
-  const hints = LH.slice(0, 4).map(h => h.hint);
-  const YN = {need_data: "يحتاج بيانات أكثر", healthy: "سليم: ما فيه اختراق", early_breakthrough: "بدأ الاختراق", breakthrough: "وصل حد التبديل (10%)", fitted: "منحنى الاختراق واضح"};
-  const qcTxt = L.qc_reason === "ok" ? "القراءة صالحة" : (L.qc_reason || "").split(",").map(f => d.flag_ar[f] || f).join("، ") || "—";
-  const nRed = hints.filter(h => h === "added" || h === "over_limit").length;
-  return `<div class="card" style="margin-bottom:14px">
-  <div class="row"><h2 style="margin:0">الجهاز ${esc(d.sensor.code)}</h2>${d.unit ? `<span class="sub" style="margin:0">يراقب: ${esc(d.unit.name)} (${esc(META.utypes[d.unit.utype] || d.unit.utype)})</span>` : ""}
-  <span class="right sub" style="margin:0">آخر قراءة: ${dt(d.sensor.last_seen)} · التخفيف 1:${num(d.sensor.dilution)}</span></div>
-  <div class="verdict v-${st}" style="margin-top:10px">${badge(st)}<span class="big">${msg}</span>
-  ${canMaint ? `<span class="right noprint">${S.maintenance ? `<button class="btn org" data-mend="${sid}">إنهاء تبديل الكربون</button>` : `<button class="btn sec" data-mstart="${sid}">بدء تبديل الكربون</button>`}</span>` : ""}</div>
-  ${S.ai_reason && st !== "green" ? `<p style="margin:-4px 0 12px"><b>السبب:</b> ${esc(S.ai_reason)}</p>` : ""}
-  <div class="grid gmain"><div><div class="legend"><span style="--c:#2A7369">بنزين قبل الجهاز (P0)</span><span style="--c:#D9822B">بنزين بعد الجهاز (P1)</span><span style="--c:#B23A2F">ساعات الأحمر</span><span style="--c:#d9a400">ساعات الأصفر</span></div>
-  <div class="fig" id="ch${sid}"></div><p class="sub" style="font-size:13px">متوسط كل ساعة، جزء بالمليار عند الحساس. قيمة المدخنة = القيمة × ${num(d.sensor.dilution)}.</p></div>
-  <div class="grid" style="align-content:start">
-  <div class="card" style="border:2px solid var(--org)"><h3>الذكاء الاصطناعي</h3>
-  <div class="kpi"><div class="v">${yn.ratio_now == null ? "—" : pct(yn.ratio_now, 1)}</div><div class="l">البنزين الخارج من الداخل (اختراق الكربون) · <b>${YN[yn.status] || "—"}</b></div></div>
-  <div class="meter" title="الشريط الكامل = 10% حد التبديل"><i style="width:${Math.min(100, (yn.ratio_now || 0) / T.yn_target * 100)}%"></i></div>
-  <div class="l" style="margin-top:6px">${yn.hours_left != null ? `Yoon–Nelson: باقي تقريبًا <b>${yn.hours_left < 1 ? "أقل من ساعة" : num(yn.hours_left) + " ساعة"}</b> لين 10% ${yn.fit ? `<bdi dir="ltr">(R² = ${num(yn.fit.r2, 2)})</bdi>` : ""}` : "Yoon–Nelson: ما فيه منحنى اختراق كافي بعد (الكربون سليم)"}</div>
-  <h3 style="margin:12px 0 6px">حالات غير طبيعية (آخر 24 ساعة)</h3>
-  ${an.length ? `<ul class="anl">${an.slice(-3).reverse().map(a => `<li>${badge(a.severity === "high" ? "red" : "yellow", {red: a.type_ar, yellow: a.type_ar})} <small>${esc(a.explain_ar)}</small></li>`).join("")}</ul>` : `<p class="sub" style="margin:0">ما فيه شي غير طبيعي.</p>`}
-  <div class="row noprint" style="margin-top:10px"><button class="btn sm sec" data-why="${d.sensor.facility_id}">السبب والتوصيات</button><button class="btn sm sec" data-wif="${d.sensor.facility_id}">ماذا لو؟</button></div></div>
-  <div class="card"><h3>خطوات التحليل لآخر ساعة ${H.ts ? `<small class="sub">${dt(H.ts)}</small>` : ""}</h3><div class="steps">
-  <div class="step"><div><b>الجودة</b><small>${esc(qcTxt)}</small></div>${badge(L.qc_reason === "ok" ? "green" : "inconclusive", {green: "صالحة", inconclusive: "غير صالحة"})}</div>
-  <div class="step"><div><b>هل أضاف الجهاز بنزين؟</b><small>z = <bdi dir="ltr">${num(H.z, 1)}</bdi> (فوق ${num(T.z)} = أكبر من تشويش الحساس${H.z < 0 ? "، والسالب يعني البنزين بعد الجهاز أقل من قبله" : ""})</small></div>${badge(H.z > T.z ? "red" : "green", {red: "أضاف", green: "لا"})}</div>
-  <div class="step"><div><b>الإزالة</b><small>البنزين ${pct(H.rem_b, 1)} (الحد ${pct(T.removal_warn)}) · التولوين ${pct(H.rem_t, 1)}</small></div>${badge(H.rem_b < T.removal_warn ? "yellow" : "green", {yellow: "ضعيفة", green: "سليمة"})}</div>
-  <div class="step"><div><b>حد التصريح</b><small>المدخنة ≥ ${num(H.voc_mg, 1)} mg/m³ (الحد ${num(T.permit_voc_mg_m3)})</small></div>${badge(H.voc_mg > T.permit_voc_mg_m3 ? "red" : "green", {red: "فوق الحد", green: "تحت الحد"})}</div>
-  <div class="step"><div><b>التكرار</b><small>${nRed} من آخر 4 ساعات (الأحمر من ${T.red_hours})</small></div>${badge(st)}</div></div></div></div></div>
-  <div class="grid g4" style="margin-top:12px">
-  <div class="card kpi"><div class="v">${num(L.b0, 1)}</div><div class="l">بنزين قبل (ppb)</div></div>
-  <div class="card kpi"><div class="v">${num(L.b1, 1)}</div><div class="l">بنزين بعد (ppb)</div></div>
-  <div class="card kpi"><div class="v">${pct(L.benz_rem24)}</div><div class="l">إزالة البنزين آخر 24 ساعة</div></div>
-  <div class="card kpi"><div class="v">${pct(L.tol_removal, 1)}</div><div class="l">إزالة التولوين (اللي يشوفه اختبار المجموع)</div></div></div>
-  ${d.maintenance.length ? `<h3 style="margin-top:14px">سجل تبديل الكربون</h3><table><tr><th>البداية</th><th>النهاية</th><th>الكربون (رطل)</th><th>ملاحظة</th></tr>${d.maintenance.map(m => `<tr><td>${dt(m.start_ts)}</td><td>${dt(m.end_ts)}</td><td class="n">${num(m.carbon_lb)}</td><td>${esc(m.note)}</td></tr>`).join("")}</table>` : ""}
-  </div>`.replace(`id="ch${sid}"></div>`, `id="ch${sid}" data-h='${esc(JSON.stringify(d.hourly))}'></div>`);
-}
+/* ------------------------- side panels: root cause, what-if, inspector brief, maintenance ------------------------- */
 const CONF = {high: "ثقة عالية", medium: "ثقة متوسطة", low: "ثقة منخفضة"};
+const YN = {need_data: "يحتاج بيانات أكثر", healthy: "سليم: ما فيه اختراق", early_breakthrough: "بدأ الاختراق", breakthrough: "وصل حد التبديل (10%)", fitted: "منحنى الاختراق واضح"};
 async function showWhy(fid) {
   const r = await api(`ai/root_cause?facility=${fid}`);
-  modal(`<h2>السبب المحتمل والتوصيات</h2><p class="sub">من قواعد المحرك وقراءات الجهاز. الذكاء الاصطناعي ما يخترع أرقام.</p>
-  ${r.sensors.map(s => s.causes.map((c, i) => `<div class="card" style="margin-bottom:10px${i ? "" : ";border:2px solid var(--org)"}"><h3 style="margin:0 0 6px">${esc(c.title_ar)} <small class="sub">· ${CONF[c.confidence]}</small></h3>
-  <ul>${c.evidence.map(e => `<li>${esc(e)}</li>`).join("")}</ul><b>المطلوب:</b><ul>${c.recommendations.map(x => `<li>${esc(x.text_ar)}</li>`).join("")}</ul></div>`).join("")).join("")}`);
+  modal(`<h2>السبب المحتمل والتوصيات</h2><p class="sub">من قواعد المحرك وقراءات الجهاز. الذكاء الاصطناعي ما يخترع أرقام. ${prov("rule")}</p>
+  ${r.sensors.map(s => `${r.sensors.length > 1 ? `<h3 class="mono">${esc(s.sensor)}</h3>` : ""}${s.causes.map((c, i) => `<div class="cause ${i ? "" : "top"}"><div class="row"><b>${i + 1} · ${esc(c.title_ar)}</b><span class="tag plain">${CONF[c.confidence] || esc(c.confidence)}</span></div>
+  <div class="lbl mt8">الدليل</div><ul>${c.evidence.map(e => `<li>${esc(e)}</li>`).join("")}</ul><div class="lbl">المطلوب</div><ul>${c.recommendations.map(x => `<li>${esc(x.text_ar)}</li>`).join("")}</ul></div>`).join("") || empty("لا توجد أسباب مرجّحة الآن.")}`).join("") || empty("لا توجد أجهزة.")}`);
 }
 async function showWhatIf(fid) {
-  modal(`<h2>ماذا لو؟</h2><p class="sub">نفس معادلات المحرك على آخر ساعة. تقدير، مو قياس.</p><form id="wf" class="grid g3">
+  modal(`<h2>ماذا لو؟ ${prov("model", "◇ تقدير")}</h2><p class="sub">نفس معادلات المحرك على آخر ساعة. تقدير، مو قياس.</p><form id="wf">
   <label>نزول كفاءة الإزالة (%)<input name="removal_drop_pct" inputmode="decimal" placeholder="20"></label>
   <label>تغير الحمل الداخل (%)<input name="inlet_change_pct" inputmode="decimal" placeholder="50"></label>
   <label>تأخير تبديل الكربون (ساعة)<input name="delay_h" inputmode="decimal" placeholder="24"></label>
-  <button class="btn">احسب</button></form><div id="wo" style="margin-top:12px"></div>`);
+  <button class="btn">احسب</button></form><div id="wo" class="mt" aria-live="polite"></div>`);
   $("#wf").onsubmit = async e => { e.preventDefault(); const f = form(e.target); const q = Object.entries(f).filter(([k, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+    try {
     const r = await api(`ai/what_if?facility=${fid}&${q}`);
     const row = (l, a, b) => `<tr><td>${l}</td><td class="n">${a}</td><td class="n"><b>${b}</b></td></tr>`;
-    $("#wo").innerHTML = r.sensors.map(s => `<h3>${esc(s.sensor)}</h3><ul>${s.assumptions_ar.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
-    <table><tr><th></th><th>الحين</th><th>ماذا لو</th></tr>${row("بنزين بعد الجهاز (ppb)", num(s.now.benzene_out_ppb, 1), num(s.what_if.benzene_out_ppb, 1))}
-    ${row("إزالة البنزين", pct(s.now.removal_benzene, 1), pct(s.what_if.removal_benzene, 1))}
-    ${row("المدخنة mg/m³ (الحد " + num(s.now.permit_voc_mg_m3) + ")", num(s.now.stack_voc_out_mg_m3_min, 1), num(s.what_if.stack_voc_out_mg_m3_min, 1))}
-    ${row("الحكم", esc(s.now.status_ar), esc(s.what_if.status_ar))}${row("اختبار المجموع (FID) يقول", s.now.totals_test_says_pass ? "ناجح" : "فاشل", s.what_if.totals_test_says_pass ? "ناجح" : "فاشل")}</table>`).join("") || "<p>ما فيه بيانات كافية.</p>"; };
+    $("#wo").innerHTML = r.sensors.map(s => `<h3><span class="mono">${esc(s.sensor)}</span> ${prov("model", "◇ تقدير")}</h3><ul>${s.assumptions_ar.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+    <table><thead><tr><th></th><th class="n">الحين</th><th class="n">ماذا لو</th></tr></thead><tbody>${row("بنزين بعد الجهاز (ppb)", vu(num(s.now.benzene_out_ppb, 1)), vu(num(s.what_if.benzene_out_ppb, 1)))}
+    ${row("إزالة البنزين", vu(pct(s.now.removal_benzene, 1)), vu(pct(s.what_if.removal_benzene, 1)))}
+    ${row("المدخنة mg/m³ (الحد " + num(s.now.permit_voc_mg_m3) + ")", vu("≥ " + num(s.now.stack_voc_out_mg_m3_min, 1)), vu("≥ " + num(s.what_if.stack_voc_out_mg_m3_min, 1)))}
+    ${row("الحكم", esc(s.now.status_ar), esc(s.what_if.status_ar))}${row("اختبار المجموع (FID) يقول", s.now.totals_test_says_pass ? "ناجح" : "فاشل", s.what_if.totals_test_says_pass ? "ناجح" : "فاشل")}</tbody></table>
+    ${s.now.totals_test_says_pass !== s.what_if.totals_test_says_pass ? `<p class="mt8"><b>في هذا السيناريو يتحول اختبار المجموع من «${s.now.totals_test_says_pass ? "ناجح" : "فاشل"}» إلى «${s.what_if.totals_test_says_pass ? "ناجح" : "فاشل"}».</b></p>` : ""}`).join("") || empty("ما فيه بيانات كافية.");
+    } catch (x) { $("#wo").innerHTML = `<div class="errbox">${esc(x.message)}</div>`; } };
+}
+async function showBrief(fid) {
+  const b = await api(`ai/inspector_brief?facility=${fid}`), f = b.facility, h = b.history || {};
+  modal(`<h2>موجز المفتش ${prov("derived")}</h2><div class="row"><b>${esc(f.name)}</b><span class="mono">${esc(f.code || "")}</span></div><p class="sub">${esc(f.city)} · ${esc(f.ftype)} · ${esc(f.regulator)}</p>
+  ${(b.status_now || []).map(s => `<div class="verdict mt8"><span class="tag plain">${esc(s.status_ar)}</span><div class="vt"><b class="mono">${esc(s.sensor)}</b><span class="why">${esc(s.reason_ar || "")}</span></div></div>`).join("")}
+  ${Object.entries(b.top_risks || {}).map(([k, v]) => `<h3 class="mt">أهم المخاطر · <span class="mono">${esc(k)}</span></h3><ol>${v.map(x => `<li>${esc(x)}</li>`).join("")}</ol>`).join("")}
+  <table class="kv mt"><tbody><tr><td>بلاغات (الكل · 90 يومًا)</td><td>${vu(num(h.cases_total) + " · " + num(h.cases_90d))}</td></tr><tr><td>إنذارات مبكرة أُرسلت</td><td>${vu(num(h.early_warnings_sent))}</td></tr><tr><td>متوسط زمن التأكيد</td><td>${h.mean_ack_h == null ? "—" : vu(num(h.mean_ack_h, 1), "ساعة")}</td></tr>
+  ${(b.open_cases || []).map(c => `<tr><td>بلاغ مفتوح</td><td><a href="#case-${c.id}" class="mono" data-close>${esc(c.code)}</a></td></tr>`).join("")}</tbody></table>
+  <h3 class="mt">قائمة التحقق للزيارة</h3><ul>${(b.checklist_ar || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+  <button type="button" class="btn sec mt8" id="brief-ask">اسأل المساعد عن هذه الزيارة</button>`);
+  $$("#modal-body a[data-close]").forEach(a => a.addEventListener("click", () => closeModal()));
+  $("#brief-ask").onclick = () => { closeModal(); const fab = document.getElementById("mc-fab"); if (fab) fab.click(); };
 }
 function wireSensor(root = document) {
-  root.querySelectorAll("[id^=ch]").forEach(el => { if (el.dataset.h) chart(el, JSON.parse(el.dataset.h)); });
-  root.querySelectorAll("[data-why]").forEach(b => b.onclick = () => showWhy(b.dataset.why).catch(e => toast(e.message)));
-  root.querySelectorAll("[data-wif]").forEach(b => b.onclick = () => showWhatIf(b.dataset.wif));
-  root.querySelectorAll("[data-mstart]").forEach(b => b.onclick = () => {
-    modal(`<h2>بدء تبديل الكربون</h2><p>التنبيهات بتتوقف لين تنهي التبديل. حوّلوا على الفلتر الاحتياطي أو أوقفوا التعبئة على الخط حسب إجراءاتكم.</p><form id="mf"><label>ملاحظة<input name="note" placeholder="مثال: تحويل على الفلتر الاحتياطي"></label><button class="btn">بدء</button></form>`);
-    $("#mf").onsubmit = async e => { e.preventDefault(); await api(`sensors/${b.dataset.mstart}/maintenance/start`, {body: form(e.target)}); closeModal(); toast("بدأ وضع الصيانة"); route(); }; });
-  root.querySelectorAll("[data-mend]").forEach(b => b.onclick = () => {
-    modal(`<h2>إنهاء تبديل الكربون</h2><p>مِسبار بيراقب 24 ساعة يتأكد إن البنزين بعد الجهاز رجع طبيعي، وأي بلاغ مفتوح ينتقل لمرحلة التحقق.</p><form id="mf"><label>كمية الكربون الجديد (رطل)<input name="carbon_lb" inputmode="decimal" value="5000"></label><label>ملاحظة<input name="note"></label><button class="btn">إنهاء</button></form>`);
-    $("#mf").onsubmit = async e => { e.preventDefault(); const f = form(e.target); f.carbon_lb = parseFloat(f.carbon_lb) || null; await api(`sensors/${b.dataset.mend}/maintenance/end`, {body: f}); closeModal(); toast("تم تسجيل التبديل"); route(); }; });
+  $$("[data-why]", root).forEach(b => b.onclick = () => showWhy(b.dataset.why).catch(e => toast(e.message)));
+  $$("[data-wif]", root).forEach(b => b.onclick = () => showWhatIf(b.dataset.wif));
+  $$("[data-brief]", root).forEach(b => b.onclick = () => showBrief(b.dataset.brief).catch(e => toast(e.message)));
+  $$("[data-mstart]", root).forEach(b => b.onclick = () => {
+    modal(`<h2>بدء تبديل الكربون</h2><p>التنبيهات بتتوقف لين تنهي التبديل. حوّلوا على الفلتر الاحتياطي أو أوقفوا التعبئة على الخط حسب إجراءاتكم.</p><form id="mf"><label>ملاحظة<input name="note" placeholder="مثال: تحويل على الفلتر الاحتياطي"></label><div class="row"><button class="btn">بدء</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+    $("#mf").onsubmit = async e => { e.preventDefault(); try { await api(`sensors/${b.dataset.mstart}/maintenance/start`, {body: form(e.target)}); closeModal(); toast("بدأ وضع الصيانة"); route(); } catch (x) { toast(x.message); } }; });
+  $$("[data-mend]", root).forEach(b => b.onclick = () => {
+    modal(`<h2>إنهاء تبديل الكربون</h2><p>مِسبار بيراقب 24 ساعة يتأكد إن البنزين بعد الجهاز رجع طبيعي، وأي بلاغ مفتوح ينتقل لمرحلة التحقق.</p><form id="mf"><label>كمية الكربون الجديد (رطل)<input name="carbon_lb" inputmode="decimal" value="5000"></label><label>ملاحظة<input name="note"></label><div class="row"><button class="btn">إنهاء</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+    $("#mf").onsubmit = async e => { e.preventDefault(); const f = form(e.target); f.carbon_lb = parseFloat(f.carbon_lb) || null; try { await api(`sensors/${b.dataset.mend}/maintenance/end`, {body: f}); closeModal(); toast("تم تسجيل التبديل"); route(); } catch (x) { toast(x.message); } }; });
+  drawCharts();
 }
 
-/* ------------------------- pages ------------------------- */
+/* ------------------------- single-facility view (4.2) ------------------------- */
+async function facMonitor(fid, hours) {
+  const fac = await get(`facilities/${fid}`);
+  const allCases = await get("cases").catch(() => []);
+  const open = allCases.filter(c => c.facility_id === fid && c.status !== "closed").sort((a, b) => (b.level === "purple") - (a.level === "purple") || a.id - b.id);
+  const series = await Promise.all(fac.sensors.map(s => api(`sensors/${s.id}/series?hours=${hours}`)));
+  const rc = fac.sensors.length ? await api(`ai/root_cause?facility=${fid}`).catch(() => null) : null;
+  let out = open.map(c => { const n = nextStep(c);
+    return `<div class="actbar ${c.level === "purple" ? "purple" : ""}">${tag(c.level)}<span class="mono"><b>${esc(c.code)}</b></span><span class="tx">${esc(n.txt)}${n.late ? ` — <span class="late">${esc(n.late)}</span>` : ""}</span>
+    <div class="row sticky-act">${n.btn ? `<button class="btn" data-cact="${n.btn[0]}" data-cid="${c.id}">${n.btn[1]}</button>` : ""}<a class="btn sec" href="#case-${c.id}">فتح البلاغ</a></div></div>`; }).join("");
+  if (!series.length) out += empty(`ما فيه أجهزة مِسبار مركبة بعد. التركيب يتم عن طريق فريق مِسبار وETMA.${can.sensors() && fac.status === "active" ? ` <a href="#fac-${fid}/file">تسجيل جهاز</a>` : ""}`);
+  series.forEach(d => {
+    const sid = d.sensor.id, L = d.last || {}, S = d.state || {}, st = S.last_status || "none", T = d.thresholds, LH = d.last_hours || [], yn = S.yn || {}, an = S.anomalies || [];
+    const H = LH.find(h => h.hint !== "inconclusive") || {}, hints = LH.slice(0, 4).map(h => h.hint), nRed = hints.filter(h => h === "added" || h === "over_limit").length;
+    const qcTxt = L.qc_reason === "ok" ? "القراءة صالحة" : (L.qc_reason || "").split(",").map(f => d.flag_ar[f] || f).join("، ") || "—";
+    const si = sinceIdx(d.hourly, st);
+    const since = si < 0 ? "" : si === 0 ? `طوال الفترة المعروضة (منذ ${dv(d.hourly[0].t)} على الأقل)` : `منذ ${dv(d.hourly[si].t)}`;
+    const mbtn = can.maint() ? (S.maintenance ? `<button class="btn" data-mend="${sid}">إنهاء تبديل الكربون</button>` : `<button class="btn sec" data-mstart="${sid}">بدء تبديل الكربون</button>`) : "";
+    const causes = ((rc && rc.sensors.find(x => x.sensor === d.sensor.code)) || {}).causes || [], c0 = causes[0];
+    const cid = mount(`ch${sid}`, devChart, d.hourly);
+    const res = (ok, a, b, ka = "green", kb = "red") => tag(ok ? ka : kb, {[ka]: a, [kb]: b});
+    out += `<section class="stack mt" aria-label="الجهاز ${esc(d.sensor.code)}">
+    <div class="devhead"><h2>الجهاز <span class="mono" style="font-size:16px">${esc(d.sensor.code)}</span></h2>${d.unit ? `<span class="mut">يراقب <span class="mono">${esc(d.unit.code)}</span> ${esc(d.unit.name)} (${esc(META.utypes[d.unit.utype] || d.unit.utype)})</span>` : ""}
+    <span class="mut">آخر قراءة ${dv(d.sensor.last_seen)} · التخفيف ${vu("1:" + num(d.sensor.dilution))}</span><span class="right noprint">${mbtn}</span></div>
+    ${verdictStrip(st, MSG[st], S.ai_reason && st !== "green" ? `<b>السبب:</b> ${esc(S.ai_reason)}` : "", since)}
+    ${panel(`البنزين قبل الجهاز وبعده · آخر ${(PERIODS.find(p => p[0] * 24 === hours) || [0, `${hours} ساعة`])[1]}`, `${LEG_DEV}<div class="fig h-lg mt8" id="${cid}"></div>
+      <p class="cap mt8">متوسط كل ساعة، جزء بالمليار عند الحساس. قيمة المدخنة = القيمة × ${num(d.sensor.dilution)}. لوحتان بمقياسين منفصلين لأن قيمة ما قبل الجهاز أكبر بكثير.</p>`,
+      {meta: "ppb عند الحساس", act: prov("sim"), foot: `المصدر: <code>/api/sensors/${sid}/series?hours=${hours}</code> · قراءات محاكاة، قواعد المحرك حقيقية`})}
+    ${panel(`كيف صدر الحكم ${H.ts ? `· ساعة ${dv(H.ts)}` : ""}`, `<div class="tbl-wrap"><table><thead><tr><th>المعيار</th><th>القيمة</th><th>الحد</th><th>النتيجة</th></tr></thead><tbody>
+      <tr><td>1 · جودة القراءة</td><td>${esc(qcTxt)}</td><td>—</td><td>${res(L.qc_reason === "ok", "صالحة", "غير صالحة", "green", "inconclusive")}</td></tr>
+      <tr><td>2 · هل أضاف الجهاز بنزين؟</td><td>${vu("z = " + num(H.z, 1))}</td><td>${vu(num(T.z))} <span class="cap">أكبر من تشويش الحساس</span></td><td>${tag(H.z > T.z ? "red" : "green", {red: "أضاف", green: "لا"})}</td></tr>
+      <tr><td>3 · إزالة البنزين</td><td>${vu(pct(H.rem_b, 1))} <span class="cap">التولوين ${vu(pct(H.rem_t, 1))}</span></td><td>${vu(pct(T.removal_warn))}</td><td>${tag(H.rem_b < T.removal_warn ? "yellow" : "green", {yellow: "ضعيفة", green: "سليمة"})}</td></tr>
+      <tr><td>4 · حد التصريح</td><td>${vu("≥ " + num(H.voc_mg, 1), "mg/m³")}</td><td>${vu(num(T.permit_voc_mg_m3), "mg/m³")}</td><td>${tag(H.voc_mg > T.permit_voc_mg_m3 ? "red" : "green", {red: "فوق الحد", green: "تحت الحد"})}</td></tr>
+      <tr><td>5 · التكرار</td><td>${nRed} من آخر 4 ساعات</td><td>الأحمر من ${T.red_hours}</td><td>${tag(st)}</td></tr></tbody></table></div>
+      ${H.totals_pass != null ? `<p class="mt12">ما يقوله اختبار المجموع (FID) لهذه الساعة: <b>«${H.totals_pass ? "ناجح" : "فاشل"}»</b>${H.rem_t != null && H.rem_b != null ? ` · إزالة التولوين ${vu(pct(H.rem_t, 1))} مقابل إزالة البنزين ${vu(pct(H.rem_b, 1))}. مِسبار يقيس البنزين وحده.` : ""}</p>` : ""}
+      ${H.z < 0 ? `<p class="cap">z السالب يعني أن البنزين بعد الجهاز أقل من قبله.</p>` : ""}`, {act: prov("rule"), foot: "نفس الخطوات التي يمشي عليها المحرك كل ساعة"})}
+    <div class="g3">
+    ${panel("حالة الكربون", `<div class="metric"><div class="v">${vu(yn.ratio_now == null ? "—" : pct(yn.ratio_now, 1))}</div><div class="l">البنزين الخارج من الداخل (اختراق الكربون)</div></div>
+      <div class="mt8">${tmeter(yn.ratio_now, 0.5, [0.05, T.yn_target], "حد التبديل · المقياس 0–50%")}</div>
+      <table class="kv mt8"><tbody><tr><td>الحالة</td><td>${YN[yn.status] || "—"}</td></tr>
+      <tr><td>Yoon–Nelson</td><td>${yn.hours_left != null ? `باقي تقريبًا <b>${yn.hours_left < 1 ? "أقل من ساعة" : vu(num(yn.hours_left), "ساعة")}</b> لين 10%` : "ما فيه منحنى اختراق كافي بعد (الكربون سليم)"}${yn.fit ? ` · ${vu("R² = " + num(yn.fit.r2, 2))}` : ""}</td></tr>
+      <tr><td>منذ آخر تبديل</td><td>${yn.hours_since_change != null ? vu(num(yn.hours_since_change), "ساعة") : "—"}${S.last_change ? ` · ${dv(S.last_change)}` : ""}</td></tr></tbody></table>`, {act: prov("derived")})}
+    ${panel("السبب المحتمل", c0 ? `<b>${esc(c0.title_ar)}</b> <span class="tag plain">${CONF[c0.confidence] || esc(c0.confidence)}</span><ul class="mt8">${c0.evidence.map(e => `<li>${esc(e)}</li>`).join("")}</ul>
+      ${c0.recommendations[0] ? `<p><b>المطلوب:</b> ${esc(c0.recommendations[0].text_ar)}</p>` : ""}` : empty("لا توجد أسباب مرجّحة الآن.", true),
+      {act: prov("rule"), foot: `<div class="row noprint"><button class="btn sm sec" data-why="${d.sensor.facility_id}">كل الأسباب والتوصيات (${causes.length})</button><button class="btn sm sec" data-wif="${d.sensor.facility_id}">ماذا لو؟</button></div>`})}
+    ${panel(`حالات غير طبيعية (${an.length})`, an.length ? `<div class="gap8">${an.slice().reverse().map(a => `<div><div class="row"><b>${esc(a.type_ar)}</b>${sevTag(a.severity, SEV[a.severity] || a.severity)}</div>
+      <div class="cap">${vu(num(a.hours), "ساعة")} حتى ${dv(a.end)}${a.benzene_max_ppb != null ? ` · أعلى ${vu(num(a.benzene_max_ppb, 1), "ppb")}` : ""}${a.robust_z != null ? ` · ${vu("z=" + num(a.robust_z, 1))}` : ""}</div></div>`).join("")}</div>` : empty("ما فيه شي غير طبيعي.", true),
+      {act: prov("model", "◇ اكتشاف بالذكاء الاصطناعي")})}
+    </div>
+    <div class="strip">
+      <div class="it"><span class="l">بنزين قبل الجهاز · آخر دورة ${L.ts ? vu(L.ts.slice(11, 16)) : ""}</span><span class="v">${vu(num(L.b0, 1), "ppb")}</span></div>
+      <div class="it"><span class="l">بنزين بعد الجهاز · آخر دورة ${L.ts ? vu(L.ts.slice(11, 16)) : ""}</span><span class="v">${vu(num(L.b1, 1), "ppb")}</span></div>
+      <div class="it"><span class="l">إزالة البنزين · متوسط 24 ساعة</span><span class="v">${vu(pct(L.benz_rem24, 1))}</span><small>حد الإنذار ${vu(pct(T.removal_warn))}</small></div>
+      <div class="it"><span class="l">إزالة التولوين · آخر دورة</span><span class="v">${vu(pct(L.tol_removal, 1))}</span><small>ما يراه اختبار المجموع</small></div></div>
+    ${panel("سجل تبديل الكربون", d.maintenance.length ? `<div class="tbl-wrap"><table><thead><tr><th>البداية</th><th>النهاية</th><th class="n">الكربون (رطل)</th><th>ملاحظة</th></tr></thead><tbody>${d.maintenance.map(m => `<tr><td>${dv(m.start_ts)}</td><td>${dv(m.end_ts)}</td><td class="n">${num(m.carbon_lb)}</td><td>${esc(m.note)}</td></tr>`).join("")}</tbody></table></div>`
+      : empty(`لا توجد عمليات تبديل مسجّلة في مِسبار لهذا الجهاز.${d.unit && d.unit.last_change ? ` آخر تبديل في بيانات الوحدة: ${dv(d.unit.last_change)}${d.unit.carbon_lb ? ` · ${vu(num(d.unit.carbon_lb), "رطل")}` : ""}${d.unit.change_days ? ` · جدول التبديل كل ${num(d.unit.change_days)} يومًا` : ""}` : ""}`),
+      {meta: `الجهاز ${esc(d.sensor.code)}${d.unit ? ` · الوحدة ${esc(d.unit.code)}` : ""}`, act: mbtn ? `<span class="noprint">${mbtn}</span>` : "", foot: "بعد «إنهاء تبديل الكربون» يراقب مِسبار 24 ساعة، وأي بلاغ مفتوح ينتقل لمرحلة التحقق"})}
+    </section>`;
+  });
+  return {html: out, fac, open};
+}
+
+/* ------------------------- pages: home / overview ------------------------- */
+const PERIODS = [[1, "24 ساعة"], [3, "72 ساعة"], [7, "7 أيام"], [30, "30 يومًا"]];
+const OV = {fac: "all", days: 7, perf: null}, FV = {days: 3};
 async function pageHome() {
-  const r = ME.user.role;
-  if (["admin", "etma", "auditor"].includes(r)) return pageOverview();
+  const r = role();
+  if (OPS.includes(r)) return pageOverview();
   const f = ME.facility;
   if (!f || f.status !== "active") {
-    return shell("home", "حالة الطلب", `<div class="card"><p>منشأتك: <b>${esc(f && f.name)}</b> ${badge(f ? f.status : "pending", FST)}</p>
-    ${f && f.status === "rejected" ? `<p class="err">سبب الرفض: ${esc(f.reject_reason)}</p>` : `<p>جمعية ETMA تراجع الطلب. بعد القبول يصير لمنشأتك رقم، ويتجدول مسح الموقع وتركيب مِسبار.</p>
-    <ol><li>مراجعة الطلب والاتفاق</li><li>مسح الموقع وفتحات العينات</li><li>التركيب والمعايرة والمقارنة بالمختبر</li><li>أسبوع الأساس ثم التشغيل</li></ol>`}</div>`);
+    const rej = f && f.status === "rejected";
+    return shell("home", "حالة الطلب", `<div class="g84"><section class="panel"><div class="ph"><h2>طلب الانضمام</h2><span class="act">${tag(f ? f.status : "pending", FST)}</span></div><div class="pb">
+    <p>منشأتك: <b>${esc(f && f.name)}</b>${f ? ` · رقم الطلب ${vu("#" + f.id)}` : ""}</p>
+    ${rej ? `<div class="errbox"><b>سبب الرفض:</b> ${esc(f.reject_reason)}</div>` : `<p class="mut">جمعية ETMA تراجع الطلب. بعد القبول يصير لمنشأتك رقم، ويتجدول مسح الموقع وتركيب مِسبار.</p>`}
+    <ol class="tracker mt">${["مراجعة الطلب والاتفاق", "مسح الموقع وفتحات العينات", "التركيب والمعايرة والمقارنة بالمختبر", "أسبوع الأساس ثم التشغيل"].map((s, i) => `<li class="${i === 0 && !rej ? "cur" : ""}">${s}${i === 0 && !rej ? ` <span class="tag t-pending">الخطوة الحالية</span>` : ""}</li>`).join("")}</ol></div></section></div>`, {sim: false});
   }
-  const fac = await api(`facilities/${f.id}`);
-  const blocks = []; for (const s of fac.sensors) blocks.push(await sensorBlock(s.id));
-  const cases = (await api("cases")).filter(c => c.status !== "closed");
-  await shell("home", `لوحة المنشأة: ${esc(fac.name)}`, `<p class="sub">رقم المنشأة ${esc(fac.code)} · ${esc(fac.city)} · ${esc(fac.regulator)}</p>
-  ${cases.length ? `<div class="card" style="border:2px solid var(--red);margin-bottom:14px"><h2>بلاغات مفتوحة</h2>${casesTable(cases)}</div>` : ""}
-  ${blocks.join("") || `<div class="card">ما فيه أجهزة مِسبار مركبة بعد. التركيب يتم عن طريق فريق مِسبار وETMA.</div>`}`);
-  wireSensor(); wireCases(); autoRefresh();
+  const fid = f.id, hours = FV.days * 24;
+  const m = await facMonitor(fid, hours);
+  await shell("home", "نظرة عامة", m.html, {controls: `<span class="inl"><span class="lbl">المنشأة</span> <b>${esc(m.fac.name.split(" — ")[0])}</b> <span class="mono">${esc(m.fac.code || "")}</span></span>${segm("fv-per", PERIODS, FV.days, "الفترة")}`});
+  wireSensor(); wireCaseActs($("#main"), m.open);
+  onSeg("fv-per", v => { FV.days = +v; route(); });
+  autoRefresh();
 }
 async function pageOverview() {
-  const o = await api("overview"); const demo = await api("demo/status").catch(() => ({}));
-  const pri = await api("ai/prioritize").catch(() => null);
-  const r = ME.user.role;
-  await shell("home", "نظرة عامة على برنامج التحقق", `<p class="sub">جمعية ETMA تشوف نتائج الدورات والبلاغات، والقراءات الخام ملك المنشأة.</p>
-  <div class="grid g4"><div class="card kpi"><div class="v">${o.counts.active}</div><div class="l">منشآت مفعّلة</div></div>
-  <div class="card kpi"><div class="v">${o.counts.open}</div><div class="l">بلاغات مفتوحة</div></div>
-  <div class="card kpi"><div class="v">${o.counts.warn}</div><div class="l">إنذارات مبكرة الحين</div></div>
-  <div class="card kpi"><div class="v">${o.counts.pending}</div><div class="l">طلبات انضمام تنتظر</div></div></div>
-  ${r !== "auditor" ? `<div class="card noprint" style="margin-top:14px"><h2>المحاكاة التجريبية</h2><p class="sub">تشغّل الجهاز MSB-001 بقراءات محاكاة تمر بنفس مسار الجهاز الحقيقي (المحرك والذكاء الاصطناعي والتنبيهات).</p>
-  <div class="row"><span>الحالة: <b>${demo.running ? "تشتغل" : "متوقفة"}</b></span>
-  <label style="margin:0;display:flex;gap:6px;align-items:center">السرعة <select id="spd" style="width:auto;margin:0">${[1, 5, 12, 30].map(s => `<option value="${s}" ${demo.speed == s ? "selected" : ""}>${s} دورة/ثانية</option>`).join("")}</select></label>
-  ${demo.running ? `<button class="btn sec" id="dstop">إيقاف</button>` : `<button class="btn" id="dstart">تشغيل</button>`}
-  <button class="btn sec" id="djump">تقديم 6 ساعات</button><button class="btn sec" id="djump24">تقديم يوم</button>${r === "admin" ? `<button class="btn red" id="dbyp">محاكاة عطل تحويل (طوارئ)</button>` : ""}</div></div>` : ""}
-  ${o.pending.length ? `<div class="card" style="margin-top:14px"><h2>طلبات الانضمام</h2><div class="scroll"><table><tr><th>المنشأة</th><th>السجل التجاري</th><th>المدينة</th><th>النشاط</th><th>الجهة الرقابية</th><th>التاريخ</th><th></th></tr>
-  ${o.pending.map(f => `<tr><td>${esc(f.name)}</td><td class="mono">${esc(f.cr_number)}</td><td>${esc(f.city)}</td><td>${esc(f.ftype)}</td><td>${esc(f.regulator)}</td><td>${dt(f.created_at)}</td>
-  <td>${r !== "auditor" ? `<button class="btn sm" data-appr="${f.id}">قبول</button> <button class="btn sm sec" data-rej="${f.id}">رفض</button>` : ""}</td></tr>`).join("")}</table></div></div>` : ""}
-  <div class="card" style="margin-top:14px"><h2>المنشآت المفعّلة</h2>${facTable(o.facilities)}</div>
-  ${pri && pri.order.length ? `<div class="card" style="margin-top:14px"><h2>أولويات التفتيش (الذكاء الاصطناعي)</h2><p class="sub">${esc(pri.method_ar)}</p><div class="scroll"><table><tr><th>#</th><th>المنشأة</th><th>الجهاز</th><th>الحالة</th><th>درجة الخطر</th><th>السبب</th></tr>
-  ${pri.order.map(x => `<tr class="click" data-fac="${x.facility.id}"><td class="n">${x.rank}</td><td>${esc(x.facility.name)}</td><td class="mono">${esc(x.sensor)}</td><td>${badge(x.status)}</td><td><div class="meter" style="width:120px;display:inline-block;vertical-align:middle"><i style="width:${x.risk_score}%"></i></div> <b>${x.risk_score}</b></td><td><small>${esc(x.reason_ar || "—")}</small></td></tr>`).join("")}</table></div></div>` : ""}
-  <div class="card" style="margin-top:14px"><h2>البلاغات المفتوحة</h2>${o.open_cases.length ? casesTable(o.open_cases) : "<p class='sub'>ما فيه بلاغات مفتوحة.</p>"}
-  ${o.mean_close_h != null ? `<p class="sub">متوسط زمن إغلاق البلاغ: ${num(o.mean_close_h, 1)} ساعة</p>` : ""}</div>`);
-  wireCases(); wireFac();
-  const sp = () => parseFloat($("#spd").value);
-  if ($("#dstart")) $("#dstart").onclick = async () => { await api("demo/start", {body: {speed: sp()}}); toast("بدأت المحاكاة"); route(); };
-  if ($("#dstop")) $("#dstop").onclick = async () => { await api("demo/stop", {body: {}}); route(); };
-  if ($("#djump")) $("#djump").onclick = async () => { $("#djump").disabled = true; await api("demo/jump", {body: {hours: 6}}); toast("تقدمنا 6 ساعات"); route(); };
-  if ($("#djump24")) $("#djump24").onclick = async () => { $("#djump24").disabled = true; toast("جاري تقديم 24 ساعة…"); await api("demo/jump", {body: {hours: 24}}); toast("تقدمنا يوم"); route(); };
-  if ($("#dbyp")) $("#dbyp").onclick = async () => { await api("demo/bypass", {body: {hours: 2}}); toast("بدأ عطل التحويل: الجهاز ما يعالج لمدة ساعتين"); };
-  document.querySelectorAll("[data-appr]").forEach(b => b.onclick = async () => { const x = await api(`facilities/${b.dataset.appr}/approve`, {body: {}}); toast("تم القبول: " + x.code); route(); });
-  document.querySelectorAll("[data-rej]").forEach(b => b.onclick = () => { modal(`<h2>رفض الطلب</h2><form id="rf"><label>السبب<input name="reason" required></label><button class="btn red">رفض</button></form>`);
-    $("#rf").onsubmit = async e => { e.preventDefault(); await api(`facilities/${b.dataset.rej}/reject`, {body: form(e.target)}); closeModal(); route(); }; });
+  const [o, pri, rep, notes] = await Promise.all([get("overview"), get("ai/prioritize").catch(() => null), get(`ai/report?days=${OV.days}`).catch(() => null), get("notifications").catch(() => [])]);
+  const r = role();
+  if (OV.fac !== "all" && !o.facilities.find(f => f.id === +OV.fac)) OV.fac = "all";
+  const controls = `<label class="inl"><span class="lbl">المنشأة</span><select id="ov-fac" aria-label="المنشأة"><option value="all">كل المنشآت (${o.facilities.length})</option>${o.facilities.map(f => `<option value="${f.id}" ${String(OV.fac) === String(f.id) ? "selected" : ""}>${esc(f.name.split(" — ")[0])} — ${esc(f.code || "")}</option>`).join("")}</select></label>${segm("ov-per", PERIODS, OV.days, "الفترة")}`;
+  const wireCtl = () => { $("#ov-fac").onchange = e => { OV.fac = e.target.value; route(); }; onSeg("ov-per", v => { OV.days = +v; route(); }); };
+  if (OV.fac !== "all") {
+    const m = await facMonitor(+OV.fac, OV.days * 24);
+    await shell("home", "نظرة عامة", m.html, {controls});
+    wireCtl(); wireSensor(); wireCaseActs($("#main"), m.open); autoRefresh(); return;
+  }
+  const repF = {}; ((rep && rep.facilities) || []).forEach(x => repF[x.facility.id] = x);
+  const sens = []; o.facilities.forEach(f => f.sensors.forEach(s => { const rs = ((repF[f.id] || {}).sensors || []).find(x => x.sensor === s.code); sens.push({f, s, rs}); }));
+  const withDev = o.facilities.filter(f => f.sensors.length).length;
+  // most urgent SLA state among open cases
+  const oc = o.open_cases, urg = oc.some(c => c.esc_regulator) ? "جاهز للجهة الرقابية" : oc.some(c => c.esc_manager && !c.ack_ts) ? "تجاوز مهلة التأكيد · صُعّد للمدير" : oc.some(c => c.status === "open") ? "بانتظار تأكيد الاستلام" : oc.length ? "قيد المعالجة" : "لا بلاغات مفتوحة";
+  const strip = `<div class="strip" role="list">
+    <a class="it" role="listitem" href="#facilities"><span class="l">منشآت مفعّلة</span><span class="v">${o.counts.active}</span><small>${withDev} بجهاز مِسبار · ${o.counts.active - withDev} بانتظار التركيب</small></a>
+    <a class="it ${o.counts.open ? "alert" : ""}" role="listitem" href="#cases"><span class="l">بلاغات مفتوحة</span><span class="v">${o.counts.open}</span><small>${urg}</small></a>
+    <div class="it ${o.counts.warn ? "warn" : ""}" role="listitem"><span class="l">إنذارات مبكرة الآن</span><span class="v">${o.counts.warn}</span><small>منشآت في الحالة الصفراء</small></div>
+    <a class="it" role="listitem" href="#facilities"><span class="l">طلبات انضمام</span><span class="v">${o.counts.pending}</span><small>${o.counts.pending ? "تنتظر المراجعة" : "لا طلبات تنتظر المراجعة"}</small></a>
+    <div class="it" role="listitem"><span class="l">متوسط زمن إغلاق البلاغ</span><span class="v">${o.mean_close_h != null ? vu(num(o.mean_close_h, 1), "ساعة") : "—"}</span><small>${o.mean_close_h != null ? "" : "لا بلاغات مغلقة بعد · "}مهلة الرفع للجهة الرقابية 72 ساعة</small></div></div>`;
+  const board = panel("حالة المنشآت", `<div class="tbl-wrap"><table class="board cards"><thead><tr><th>المنشأة</th><th class="wrap">الحالة الآن</th><th class="wrap">اختراق الكربون</th><th class="wrap n">إزالة البنزين 24س</th><th class="n">بلاغات</th><th class="wrap">الحالة كل ساعة · بنزين بعد الجهاز (P1)</th></tr></thead><tbody>
+    ${o.facilities.map(f => { const s = f.sensors[0], rs = s && ((repF[f.id] || {}).sensors || []).find(x => x.sensor === s.code); const ch = rs && rs.chart_hourly || [];
+      return `<tr class="${f.worst === "red" || f.worst === "purple" ? "hl" : ""}"><td class="fname" data-l="المنشأة"><b><a href="#fac-${f.id}">${esc(f.name)}</a></b><small><span class="mono">${esc(f.code || "—")}</span> · ${esc(f.city)} · ${esc(f.ftype)}${s ? ` · <span class="mono">${esc(s.code)}</span>` : ""}</small></td>
+      <td data-l="الحالة الآن">${tag(s ? s.status : f.worst)}${rs && rs.reason_ar ? `<span class="why">${esc(rs.reason_ar)}</span>` : ""}</td>
+      <td data-l="اختراق الكربون">${s ? `<b>${vu(pct(s.ai_p, 1))}</b>${rs && rs.yn ? ` <span class="cap">${YN[rs.yn.status] || ""}</span>` : ""}${tmeter(s.ai_p, 0.5, [0.05, 0.10], "المقياس 0–50%")}` : "—"}</td>
+      <td class="n" data-l="إزالة البنزين 24س">${s ? vu(pct(s.benz_rem24, 1)) : "—"}</td>
+      <td class="n" data-l="بلاغات">${f.open_cases ? `<a href="#cases" class="bad"><b>${f.open_cases}</b></a>` : "0"}</td>
+      <td data-l="الحالة كل ساعة">${s ? `${ribbon(ch)}${sparkSvg(ch)}${ch.length ? `<div class="axis" style="width:150px"><span>${esc(tlab(ch[0].t))}</span><span>${esc(tlab(ch[ch.length - 1].t))}</span></div>` : ""}`
+        : `${ribbon(null)}<div class="cap">لم يُركّب جهاز مِسبار بعد${can.sensors() ? ` · <a href="#fac-${f.id}/file">تسجيل جهاز</a>` : ""}</div>`}</td></tr>`; }).join("") || `<tr><td colspan="6">${empty("لا توجد منشآت مفعّلة.")}</td></tr>`}</tbody></table></div>`,
+    {pad: false, meta: "كل خانة في الشريط = ساعة", act: `<a href="#facilities" class="btn sm sec">كل المنشآت</a>`, foot: `المصدر: <code>/api/overview</code> و <code>/api/ai/report?days=${OV.days}</code> · قراءات محاكاة، قواعد حقيقية · نسبة الاختراق بمتوسط 6 ساعات`});
+  // operating performance (selected device)
+  const perfList = sens.filter(x => x.rs), cur = perfList.find(x => x.s.code === OV.perf) || perfList[0];
+  let perf = "";
+  if (cur) {
+    const rs = cur.rs, [ser, hist] = await Promise.all([get(`sensors/${cur.s.id}/series?hours=1`).catch(() => null), get(`ai/history?facility=${cur.f.id}`).catch(() => null)]);
+    const T = ser ? ser.thresholds : {}, hb = rs.hours_by_status || {}, tot = rs.hours_total || 0;
+    const order = ["green", "yellow", "red", "purple", "inconclusive", "maintenance"].filter(k => hb[k]);
+    const NM = {green: "سليم", yellow: "إنذار مبكر", red: "بلاغ", purple: "طوارئ", inconclusive: "غير حاسم", maintenance: "صيانة"};
+    const pid = mount("perfch", devChart, rs.chart_hourly || []);
+    const types = [...new Set((rs.anomalies_now || []).map(a => a.type_ar))];
+    perf = panel(`أداء التشغيل <span class="mut" style="font-weight:400;font-size:13px">آخر ${PERIODS.find(p => p[0] === OV.days)[1]} · الجهاز <span class="mono">${esc(rs.sensor)}</span> · ${vu(num(tot))} ساعة مقيّمة</span>`,
+      `<div class="g84" style="gap:16px"><div>${LEG_DEV}<div class="fig h-md mt8" id="${pid}"></div></div><div class="gap8">
+      <div><div class="lbl">توزيع الساعات حسب الحالة</div><div class="stackbar mt8" role="img" aria-label="توزيع الساعات">${order.map(k => `<i style="width:${hb[k] / tot * 100}%;background:${STC[k]}" title="${NM[k]}"></i>`).join("")}</div>
+      <div class="legend mt8">${order.map(k => `<span><i class="sq" style="--c:${STC[k]}"></i>${NM[k]} ${vu(num(hb[k]))} س · ${vu(pct(hb[k] / tot, 1))}</span>`).join("")}</div></div>
+      <div class="g2" style="gap:12px">
+      <div class="metric"><div class="l">متوسط إزالة البنزين</div><div class="v" style="font-size:22px">${vu(pct(rs.removal_benzene_mean, 1))}</div><div class="cap">أدنى ساعة ${vu(pct(rs.removal_benzene_min, 1))}${T.removal_warn != null ? ` · الإنذار تحت ${vu(pct(T.removal_warn))}` : ""}</div></div>
+      <div class="metric"><div class="l">أعلى قيمة للمدخنة</div><div class="v" style="font-size:22px;${T.permit_voc_mg_m3 != null && rs.stack_voc_max_mg_m3 > T.permit_voc_mg_m3 ? "color:var(--st-red)" : ""}">${vu("≥ " + num(rs.stack_voc_max_mg_m3, 1), "mg/m³")}</div><div class="cap">${T.permit_voc_mg_m3 != null ? `حد التصريح ${vu(num(T.permit_voc_mg_m3), "mg/m³")}` : ""}</div></div>
+      <div class="metric"><div class="l">حالات غير طبيعية نشطة</div><div class="v" style="font-size:22px">${(rs.anomalies_now || []).length}</div><div class="cap">${esc(types.join(" · ")) || "—"}</div></div>
+      <div class="metric"><div class="l">إنذارات مبكرة أُرسلت</div><div class="v" style="font-size:22px">${hist ? num(hist.early_warnings_sent) : "—"}</div><div class="cap">من سجل المنشأة</div></div></div></div></div>`,
+      {act: `${perfList.length > 1 ? `<select id="ov-perf" aria-label="الجهاز" style="width:auto;margin:0">${perfList.map(x => `<option ${x === cur ? "selected" : ""}>${esc(x.s.code)}</option>`).join("")}</select>` : ""}${prov("sim")}`,
+       foot: `المصدر: <code>/api/ai/report?days=${OV.days}</code> و <code>/api/ai/history</code> · قيمة المدخنة حد أدنى من البنزين والتولوين × التخفيف ${num(ser ? ser.sensor.dilution : null)}`});
+  }
+  const NMs = {green: "أخضر", yellow: "أصفر", red: "أحمر", purple: "طوارئ", inconclusive: "غير حاسم", maintenance: "صيانة", none: "—"};
+  const PC = ["#0B2233", "#0E6B7A", "#5C8F96", "#8A9BAA", "#C5CAC4"];
+  const prio = pri && pri.order.length ? `<p class="cap">${esc(pri.method_ar)}</p>${pri.order.map(x => { const P = x.parts || {};
+    const parts = [["status", `الحالة (${NMs[x.status] || x.status})`], ["breakthrough", "اختراق الكربون"], ["anomalies", "حالات غير طبيعية"], ["repeat_cases_90d", "تكرار البلاغات (90 يومًا)"], ["slow_response", "بطء الاستجابة"]];
+    return `<div class="mt12" style="border-top:1px solid var(--line-soft);padding-top:12px"><div class="row"><span class="tag plain" style="background:var(--navy-900);color:#fff">${x.rank}</span><b>${esc(x.facility.name.split(" — ")[0])}</b><span class="right">${vu(`<b style="font-size:20px">${x.risk_score}</b> / 100`)}</span></div>
+    <div class="row mt8"><span class="mono">${esc(x.sensor)}</span>${tag(x.status)}</div>
+    <div class="parts mt8" role="img" aria-label="درجة الخطر ${x.risk_score} من 100">${parts.map(([k], i) => P[k] ? `<i style="width:${P[k]}%;background:${PC[i]}"></i>` : "").join("")}<i style="flex:1;background:var(--sunken)"></i></div>
+    <div class="cap mt8">${parts.map(([k, l], i) => `<span style="display:inline-flex;gap:4px;align-items:center;margin-inline-end:10px"><i style="width:8px;height:8px;background:${PC[i]};display:inline-block"></i>${l} ${vu(num(P[k] || 0))}</span>`).join("")}</div>
+    <p class="mt8" style="font-size:13px"><b>السبب:</b> ${esc(x.reason_ar || "—")}</p>
+    <p class="cap">الاختراق ${vu(pct(x.breakthrough_ratio, 1))} · Yoon–Nelson: ${x.hours_left_to_10pct != null ? `باقٍ ${vu(num(x.hours_left_to_10pct, 1), "ساعة")} حتى 10%` : "لا تقدير"}</p>
+    <div class="row noprint"><button class="btn sm sec" data-brief="${x.facility.id}">موجز المفتش</button><button class="btn sm sec" data-why="${x.facility.id}">السبب والتوصيات</button></div></div>`; }).join("")}`
+    : empty("لا توجد أجهزة للترتيب.");
+  const casesP = oc.length ? oc.map(c => `<div style="border-bottom:1px solid var(--line-soft);padding:10px 0"><div class="row"><a class="mono" href="#case-${c.id}"><b>${esc(c.code)}</b></a>${tag(c.level)}${tag(c.status, CST)}</div>
+    <div class="cap">${esc((c.fname || "").split(" — ")[0])}</div><p style="font-size:13px;margin:6px 0">${esc(c.summary)}</p>${casePath(c)}
+    <div class="cap mt8">فُتح ${dv(c.opened_ts)} · التصعيد: ${escTxt(c)}${c.esc_regulator ? "" : ` · الرفع للجهة الرقابية ${dv(addH(c.opened_ts, 72))}${CLOCK ? ` (بعد ${vu(dur(hDiff(addH(c.opened_ts, 72), CLOCK)))})` : ""}`}</div></div>`).join("") : empty("لا توجد بلاغات مفتوحة.");
+  const events = notes.length ? `<ul class="timeline">${notes.slice(0, 5).map(n => `<li>${tag(n.level)} <span style="font-size:13px">${esc(n.text)}</span><small>${dv(n.ts)}${n.case_id ? ` · <a href="#case-${n.case_id}">البلاغ</a>` : ""}</small></li>`).join("")}</ul>` : empty("لا توجد أحداث.");
+  const joins = panel("طلبات الانضمام", o.pending.length ? `<div class="tbl-wrap"><table class="cards"><thead><tr><th>المنشأة</th><th>السجل التجاري</th><th>المدينة</th><th>النشاط</th><th>الجهة الرقابية</th><th>التاريخ</th><th></th></tr></thead><tbody>
+    ${o.pending.map(f => `<tr><td data-l="المنشأة"><b>${esc(f.name)}</b></td><td data-l="السجل التجاري" class="mono">${esc(f.cr_number)}</td><td data-l="المدينة">${esc(f.city)}</td><td data-l="النشاط">${esc(f.ftype)}</td><td data-l="الجهة الرقابية">${esc(f.regulator)}</td><td data-l="التاريخ">${dv(f.created_at)}</td>
+    <td>${can.approve() ? `<div class="row"><button class="btn sm" data-appr="${f.id}">قبول</button><button class="btn sm crit" data-rej="${f.id}">رفض</button></div>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+    : empty(`لا توجد طلبات تنتظر المراجعة. تظهر الطلبات هنا مع القبول والرفض${can.approve() ? "" : " (ETMA والمدير)"}.`), {pad: !o.pending.length, act: `<a href="#facilities" class="btn sm sec">سجل الطلبات في المنشآت</a>`});
+  await shell("home", "نظرة عامة", `${strip}<div class="g84 mt"><div class="stack">${board}${perf}</div><div class="stack">
+    ${panel("أولويات التفتيش", prio, {act: prov("model", "◇ ترتيب بالذكاء الاصطناعي")})}
+    ${panel(`البلاغات المفتوحة (${oc.length})`, casesP, {act: `<a href="#cases" class="btn sm sec">إدارة البلاغات</a>`})}
+    ${panel("آخر الأحداث", events, {act: `<button type="button" class="btn sm link" id="ov-notes">كل الإشعارات</button>`})}</div></div>
+    <div class="mt">${joins}</div>`, {controls});
+  wireCtl(); wireSensor(); wireApprovals();
+  if ($("#ov-perf")) $("#ov-perf").onchange = e => { OV.perf = e.target.value; route(); };
+  $("#ov-notes").onclick = () => showNotifications();
   autoRefresh();
+}
+function wireApprovals(root = document) {
+  $$("[data-appr]", root).forEach(b => b.onclick = async () => { b.disabled = true; try { const x = await api(`facilities/${b.dataset.appr}/approve`, {body: {}}); toast("تم القبول: " + x.code); route(); } catch (e) { toast(e.message); b.disabled = false; } });
+  $$("[data-rej]", root).forEach(b => b.onclick = () => { modal(`<h2>رفض الطلب</h2><p class="sub">يظهر السبب لمقدّم الطلب في صفحة حالة الطلب.</p><form id="rf"><label>السبب<input name="reason" required></label><div class="row"><button class="btn crit fill">رفض</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+    $("#rf").onsubmit = async e => { e.preventDefault(); try { await api(`facilities/${b.dataset.rej}/reject`, {body: form(e.target)}); closeModal(); route(); } catch (x) { toast(x.message); } }; });
 }
 /* ------------------------- EPA station (real data) + AI ------------------------- */
 function stationChart(el, series, thr) {
@@ -468,7 +645,7 @@ async function pageFacility(fid) {
   fid = fid || ME.facility.id;
   const f = await api(`facilities/${fid}`); const r = ME.user.role;
   const isMgr = r === "manager" || r === "admin", isOps = r === "admin" || r === "etma";
-  const blocks = []; if (["admin", "etma", "auditor"].includes(r) && f.status === "active") for (const s of f.sensors) blocks.push(await sensorBlock(s.id));
+  const blocks = []; let mon = null; if (["admin", "etma", "auditor"].includes(r) && f.status === "active") { mon = await facMonitor(fid, 72); blocks.push(mon.html); }
   await shell(["admin", "etma", "auditor"].includes(r) ? "facilities" : "facility", esc(f.name), `
   <p class="sub">${badge(f.status, FST)} · رقم المنشأة <b class="mono">${esc(f.code || "لم يُعيّن")}</b> · السجل التجاري <span class="mono">${esc(f.cr_number)}</span> · الترخيص البيئي <span class="mono">${esc(f.env_license || "—")}</span></p>
   ${blocks.join("")}
