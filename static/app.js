@@ -810,159 +810,393 @@ function wireSim() {
   if ($("#sp-restart")) $("#sp-restart").onclick = () => { stop(); SIMP.i = 0; show(); };
   SIMP.playing = false;
 }
-function facTable(fs) {
-  return `<div class="scroll"><table><tr><th>المنشأة</th><th>الرقم</th><th>المدينة</th><th>النشاط</th><th>الحالة الحين</th><th>اختراق الكربون</th><th>إزالة البنزين 24س</th><th>بلاغات</th></tr>
-  ${fs.map(f => { const s = f.sensors[0] || {}; return `<tr class="click" data-fac="${f.id}"><td><b>${esc(f.name)}</b></td><td class="mono">${esc(f.code || "—")}</td><td>${esc(f.city)}</td><td>${esc(f.ftype)}</td>
-  <td>${f.status === "active" ? badge(f.worst) : badge(f.status, FST)}</td><td class="n">${pct(s.ai_p, 1)}</td><td class="n">${pct(s.benz_rem24)}</td><td class="n">${f.open_cases}</td></tr>`; }).join("")}</table></div>`;
+/* ------------------------- cases (4.4) ------------------------- */
+const caseAge = c => c.status === "closed" ? (c.closed_ts ? dur(hDiff(c.closed_ts, c.opened_ts)) : "—") : CLOCK ? dur(hDiff(CLOCK, c.opened_ts)) : "—";
+function caseRows(cs, opt = {}) {
+  return cs.map(c => `<tr class="click ${c.status !== "closed" && (c.esc_manager || c.esc_regulator) ? "hl" : ""}" data-case="${c.id}"><td data-l="البلاغ"><a class="mono" href="#case-${c.id}"><b>${esc(c.code)}</b></a></td>
+    ${opt.noFac ? "" : `<td data-l="المنشأة">${esc((c.fname || "").split(" — ")[0])}<div class="cap mono">${esc(c.fcode || "")}</div></td>`}<td data-l="الجهاز" class="mono">${esc(c.scode || "")}</td>
+    <td data-l="المستوى">${tag(c.level)}</td><td data-l="الحالة">${tag(c.status, CST)}</td><td data-l="الملخص" style="min-width:200px;font-size:12.5px">${esc(c.summary)}</td><td data-l="فُتح">${dv(c.opened_ts)}</td>
+    <td data-l="المسار">${casePath(c)}</td><td data-l="تصعيد">${escTxt(c)}</td><td data-l="العمر" class="n">${vu(caseAge(c))}</td></tr>`).join("");
 }
-function wireFac() { document.querySelectorAll("[data-fac]").forEach(t => t.onclick = () => go("fac-" + t.dataset.fac)); }
-function casesTable(cs) {
-  return `<div class="scroll"><table><tr><th>البلاغ</th><th>المنشأة</th><th>الجهاز</th><th>المستوى</th><th>الحالة</th><th>فُتح</th><th>تصعيد</th></tr>
-  ${cs.map(c => `<tr class="click" data-case="${c.id}"><td class="mono">${esc(c.code)}</td><td>${esc(c.fname || "")}</td><td class="mono">${esc(c.scode || "")}</td><td>${badge(c.level)}</td><td>${badge(c.status, CST)}</td><td>${dt(c.opened_ts)}</td>
-  <td>${c.esc_regulator ? "جاهز للجهة الرقابية" : c.esc_manager ? "للمدير" : "—"}</td></tr>`).join("")}</table></div>`;
-}
-function wireCases() { document.querySelectorAll("[data-case]").forEach(t => t.onclick = () => go("case-" + t.dataset.case)); }
-
-async function pageFacilities() {
-  const fs = await api("facilities");
-  await shell("facilities", "المنشآت", `<div class="card">${facTable(fs)}</div>`); wireFac();
-}
-async function pageFacility(fid) {
-  fid = fid || ME.facility.id;
-  const f = await api(`facilities/${fid}`); const r = ME.user.role;
-  const isMgr = r === "manager" || r === "admin", isOps = r === "admin" || r === "etma";
-  const blocks = []; let mon = null; if (["admin", "etma", "auditor"].includes(r) && f.status === "active") { mon = await facMonitor(fid, 72); blocks.push(mon.html); }
-  await shell(["admin", "etma", "auditor"].includes(r) ? "facilities" : "facility", esc(f.name), `
-  <p class="sub">${badge(f.status, FST)} · رقم المنشأة <b class="mono">${esc(f.code || "لم يُعيّن")}</b> · السجل التجاري <span class="mono">${esc(f.cr_number)}</span> · الترخيص البيئي <span class="mono">${esc(f.env_license || "—")}</span></p>
-  ${blocks.join("")}
-  <div class="grid g2">
-  <div class="card"><h2>بيانات المنشأة</h2><form id="ff">
-  <label>الاسم<input name="name" value="${esc(f.name)}" ${isMgr ? "" : "disabled"}></label>
-  <div class="grid g2"><label>المدينة<select name="city" ${isMgr ? "" : "disabled"}>${META.cities.map(c => `<option ${c === f.city ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
-  <label>النشاط<select name="ftype" ${isMgr ? "" : "disabled"}>${META.ftypes.map(c => `<option ${c === f.ftype ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label></div>
-  <label>الجهة الرقابية<select name="regulator" ${isMgr ? "" : "disabled"}>${META.regulators.map(c => `<option ${c === f.regulator ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
-  <label>الترخيص البيئي<input name="env_license" value="${esc(f.env_license || "")}" ${isMgr ? "" : "disabled"}></label>
-  <label>العنوان<input name="address" value="${esc(f.address || "")}" ${isMgr ? "" : "disabled"}></label>
-  <p class="sub">وافقت على اتفاق البرنامج: ${dt(f.agreement_at)}${f.approved_at ? ` · قُبلت: ${dt(f.approved_at)}` : ""}</p>
-  ${isMgr ? `<button class="btn">حفظ</button>` : ""}</form></div>
-  <div class="card"><h2>أجهزة المعالجة</h2><table><tr><th>الرمز</th><th>الاسم</th><th>النوع</th><th>الكربون</th><th>آخر تبديل</th></tr>
-  ${f.units.map(u => `<tr><td class="mono">${esc(u.code)}</td><td>${esc(u.name)}</td><td>${esc(META.utypes[u.utype] || u.utype)}</td><td class="n">${num(u.carbon_lb)} رطل</td><td>${dt(u.last_change)}</td></tr>`).join("") || "<tr><td colspan=5>—</td></tr>"}</table>
-  ${isMgr ? `<button class="btn sm sec" id="addunit" style="margin-top:8px">إضافة جهاز معالجة</button>` : ""}
-  <h2 style="margin-top:16px">أجهزة مِسبار</h2><table><tr><th>الرمز</th><th>يراقب</th><th>المفتاح</th><th>التخفيف</th><th>آخر قراءة</th><th></th></tr>
-  ${f.sensor_rows.map(s => `<tr><td class="mono">${esc(s.code)}</td><td>${esc((f.units.find(u => u.id === s.unit_id) || {}).code || "—")}</td><td class="mono">…${esc(s.key_last4)}</td><td>1:${num(s.dilution)}</td><td>${dt(s.last_seen)}</td>
-  <td>${isOps ? `<button class="btn sm sec" data-rot="${s.id}">مفتاح جديد</button>` : ""}</td></tr>`).join("") || "<tr><td colspan=6>—</td></tr>"}</table>
-  ${isOps && f.status === "active" ? `<button class="btn sm" id="addsens" style="margin-top:8px">تسجيل جهاز مِسبار</button>` : ""}</div>
-  <div class="card"><h2>جهات الاتصال للتنبيهات</h2><table><tr><th>الاسم</th><th>الدور</th><th>الجوال</th><th>البريد</th><th>مناوب</th><th></th></tr>
-  ${f.contacts.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.role)}</td><td class="mono">${esc(c.phone)}</td><td class="mono">${esc(c.email)}</td><td>${c.on_call ? "نعم" : "—"}</td><td>${isMgr ? `<button class="btn sm sec" data-delc="${c.id}">حذف</button>` : ""}</td></tr>`).join("")}</table>
-  ${isMgr ? `<button class="btn sm sec" id="addc" style="margin-top:8px">إضافة جهة اتصال</button>` : ""}
-  <p class="sub" style="margin-top:8px">المناوبين يوصلهم الاتصال الآلي والرسائل في الطوارئ.</p></div>
-  <div class="card"><h2>المستخدمين</h2><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr>${f.users.map(x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.email)}</td><td>${ROLE[x.role]}</td></tr>`).join("")}</table>
-  ${isMgr ? `<button class="btn sm sec" id="addu" style="margin-top:8px">إضافة مستخدم</button>` : ""}</div></div>`);
-  wireSensor();
-  const ffEl = $("#ff"); if (ffEl && isMgr) ffEl.onsubmit = async e => { e.preventDefault(); await api(`facilities/${fid}`, {method: "PUT", body: form(e.target)}); toast("تم الحفظ"); };
-  if ($("#addunit")) $("#addunit").onclick = () => { modal(`<h2>إضافة جهاز معالجة</h2><form id="uf"><label>الاسم<input name="name" required></label><label>النوع<select name="utype">${Object.entries(META.utypes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
-    <div class="grid g2"><label>كمية الكربون (رطل)<input name="carbon_lb" inputmode="decimal"></label><label>جدول التبديل (يوم)<input name="change_days" inputmode="decimal"></label></div><button class="btn">إضافة</button></form>`);
-    $("#uf").onsubmit = async e => { e.preventDefault(); await api(`facilities/${fid}/units`, {body: form(e.target)}); closeModal(); route(); }; };
-  if ($("#addsens")) $("#addsens").onclick = () => { modal(`<h2>تسجيل جهاز مِسبار</h2><form id="sf"><label>جهاز المعالجة اللي يراقبه<select name="unit_id">${f.units.map(u => `<option value="${u.id}">${esc(u.code)} — ${esc(u.name)}</option>`).join("")}</select></label><label>نسبة التخفيف<input name="dilution" value="200" inputmode="numeric"></label><button class="btn">تسجيل</button></form>`);
-    $("#sf").onsubmit = async e => { e.preventDefault(); const x = await api(`facilities/${fid}/sensors`, {body: form(e.target)});
-      modal(`<h2>تم تسجيل ${esc(x.code)}</h2><p>هذا مفتاح الجهاز، يظهر <b>مرة وحدة بس</b>. يُحفظ في البوابة الطرفية للجهاز:</p><div class="key">${esc(x.api_key)}</div><p class="sub">البوابة ترسل القراءات إلى <span class="mono">POST /api/ingest</span> مع الترويسة <span class="mono">X-Device-Key</span>.</p><button class="btn" onclick="location.reload()">تم</button>`); }; };
-  document.querySelectorAll("[data-rot]").forEach(b => b.onclick = async () => { if (!confirmBox()) return; const x = await api(`sensors/${b.dataset.rot}/rotate-key`, {body: {}}); modal(`<h2>مفتاح جديد</h2><div class="key">${esc(x.api_key)}</div><p class="sub">المفتاح القديم توقف.</p><button class="btn" onclick="location.reload()">تم</button>`); });
-  if ($("#addc")) $("#addc").onclick = () => { modal(`<h2>جهة اتصال</h2><form id="cf"><label>الاسم<input name="name" required></label><label>الدور<input name="role" placeholder="مهندس البيئة / مناوب / السلامة"></label><label>الجوال<input name="phone" required></label><label>البريد<input name="email" type="email"></label><label style="display:flex;gap:8px"><input type="checkbox" name="on_call" style="width:auto;min-height:auto"> مناوب (يوصله اتصال الطوارئ)</label><button class="btn">إضافة</button></form>`);
-    $("#cf").onsubmit = async e => { e.preventDefault(); await api(`facilities/${fid}/contacts`, {body: form(e.target)}); closeModal(); route(); }; };
-  document.querySelectorAll("[data-delc]").forEach(b => b.onclick = async () => { await api(`contacts/${b.dataset.delc}`, {method: "DELETE"}); route(); });
-  if ($("#addu")) $("#addu").onclick = () => { modal(`<h2>إضافة مستخدم</h2><form id="af"><label>الاسم<input name="name" required></label><label>البريد<input name="email" type="email" required></label><label>الجوال<input name="phone"></label><label>الدور<select name="role"><option value="engineer">مهندس بيئة</option><option value="manager">مدير منشأة</option></select></label><label>كلمة مرور مؤقتة<input name="password" minlength="8" required></label><div class="err" id="ae"></div><button class="btn">إضافة</button></form>`);
-    $("#af").onsubmit = async e => { e.preventDefault(); try { await api(`facilities/${fid}/users`, {body: form(e.target)}); closeModal(); route(); } catch (x) { $("#ae").textContent = x.message; } }; };
-}
-function confirmBox() { return window.confirm("إصدار مفتاح جديد يوقف المفتاح الحالي فورًا. متأكدين؟"); }
-
+const caseHead = (noFac) => `<thead><tr><th>البلاغ</th>${noFac ? "" : "<th>المنشأة</th>"}<th>الجهاز</th><th>المستوى</th><th>الحالة</th><th>الملخص</th><th>فُتح</th><th>المسار</th><th>تصعيد</th><th class="n">العمر</th></tr></thead>`;
+function casesTable(cs, opt = {}) { return cs.length ? `<div class="tbl-wrap"><table class="cards">${caseHead(opt.noFac)}<tbody>${caseRows(cs, opt)}</tbody></table></div>` : empty("لا توجد بلاغات."); }
+function wireCases(root = document) { $$("tr[data-case]", root).forEach(t => t.onclick = e => { if (!e.target.closest("a,button")) go("case-" + t.dataset.case); }); }
+const CF = {st: "active", lvl: "", fac: "", esc: false};
 async function pageCases() {
-  const cs = await api("cases");
-  await shell("cases", "البلاغات", `<div class="card">${cs.length ? casesTable(cs) : "<p class='sub'>ما فيه بلاغات.</p>"}</div>`); wireCases();
+  const cs = await get("cases"), ov = isOps() ? await get("overview").catch(() => null) : null;
+  await demoClock();
+  const notClosed = cs.filter(c => c.status !== "closed");
+  const n = k => cs.filter(c => k === "active" ? c.status !== "closed" : k === "all" ? true : c.status === k).length;
+  const facs = [...new Map(cs.map(c => [c.facility_id, c])).values()];
+  const strip = `<div class="strip"><div class="it ${notClosed.length ? "alert" : ""}"><span class="l">مفتوحة</span><span class="v">${notClosed.length}</span><small>غير مغلقة بكل مراحلها</small></div>
+    <div class="it"><span class="l">صُعّدت للمدير</span><span class="v">${notClosed.filter(c => c.esc_manager).length}</span><small>لم تؤكَّد خلال ساعة</small></div>
+    <div class="it"><span class="l">جاهزة للجهة الرقابية</span><span class="v">${notClosed.filter(c => c.esc_regulator).length}</span><small>72 ساعة بدون إغلاق</small></div>
+    <div class="it"><span class="l">مغلقة</span><span class="v">${cs.length - notClosed.length}</span><small>من آخر ${cs.length} بلاغ</small></div>
+    ${ov ? `<div class="it"><span class="l">متوسط زمن الإغلاق</span><span class="v">${ov.mean_close_h != null ? vu(num(ov.mean_close_h, 1), "ساعة") : "—"}</span><small>مهلة الرفع للجهة الرقابية 72 ساعة</small></div>` : ""}</div>`;
+  const filters = `<div class="filters noprint">${segm("cf-st", [["active", `غير المغلقة <span class="cnt">${n("active")}</span>`], ["open", `مفتوح <span class="cnt">${n("open")}</span>`], ["acknowledged", `تم التأكيد <span class="cnt">${n("acknowledged")}</span>`], ["action", `تم الإجراء <span class="cnt">${n("action")}</span>`], ["verifying", `قيد التحقق <span class="cnt">${n("verifying")}</span>`], ["closed", `مغلق <span class="cnt">${n("closed")}</span>`], ["all", `الكل <span class="cnt">${n("all")}</span>`]], CF.st, "حالة البلاغ")}
+    <select id="cf-lvl" aria-label="المستوى"><option value="">كل المستويات</option><option value="red" ${CF.lvl === "red" ? "selected" : ""}>أحمر</option><option value="purple" ${CF.lvl === "purple" ? "selected" : ""}>طوارئ</option></select>
+    ${isOps() ? `<select id="cf-fac" aria-label="المنشأة"><option value="">كل المنشآت</option>${facs.map(c => `<option value="${c.facility_id}" ${String(CF.fac) === String(c.facility_id) ? "selected" : ""}>${esc((c.fname || "").split(" — ")[0])}</option>`).join("")}</select>` : ""}
+    <label class="inl"><input type="checkbox" id="cf-esc" ${CF.esc ? "checked" : ""}> المصعّدة فقط</label></div>`;
+  await shell("home", "البلاغات", `<div class="stack">${strip}${panel("قائمة البلاغات", `${filters}<div id="cf-list" class="mt12"></div>`, {foot: "المصدر: <code>/api/cases</code> · البلاغ يُفتح تلقائيًا عند الأحمر أو الطوارئ · التأكيد خلال ساعة وإلا يُصعَّد للمدير · الإجراء خلال 24 ساعة · التحقق 24 ساعة سليمة · الرفع للجهة الرقابية بعد 72 ساعة بدون إغلاق"})}</div>`,
+    {crumbs: `<a href="#home">نظرة عامة</a> › البلاغات`});
+  const draw = () => { const L = cs.filter(c => (CF.st === "all" || (CF.st === "active" ? c.status !== "closed" : c.status === CF.st)) && (!CF.lvl || c.level === CF.lvl) && (!CF.fac || String(c.facility_id) === String(CF.fac)) && (!CF.esc || c.esc_manager || c.esc_regulator));
+    $("#cf-list").innerHTML = L.length ? casesTable(L, {noFac: !isOps()}) : empty(CF.st === "closed" ? "لا توجد بلاغات مغلقة. عند وجودها تظهر بزمن التأكيد والإجراء والإغلاق، ورابط تقرير الحادثة." : "لا توجد بلاغات تطابق التصفية."); wireCases($("#cf-list")); };
+  onSeg("cf-st", v => { CF.st = v; $$("#cf-st button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); draw(); });
+  $("#cf-lvl").onchange = e => { CF.lvl = e.target.value; draw(); };
+  if ($("#cf-fac")) $("#cf-fac").onchange = e => { CF.fac = e.target.value; draw(); };
+  $("#cf-esc").onchange = e => { CF.esc = e.target.checked; draw(); };
+  draw(); autoRefresh();
 }
 async function pageCase(id) {
-  const c = await api(`cases/${id}`); const r = ME.user.role;
-  const fac = ["manager", "engineer", "admin"].includes(r), etma = ["etma", "admin"].includes(r);
-  const sla = c.ack_ts ? "تم التأكيد " + dt(c.ack_ts) : c.esc_manager ? "تجاوز مهلة التأكيد (ساعة) وتصعّد للمدير" : "مطلوب التأكيد خلال ساعة من الفتح";
-  await shell("cases", `البلاغ ${esc(c.code)}`, `<p class="sub">${esc(c.fname)} (${esc(c.fcode)}) · الجهاز ${esc(c.scode)} · ${esc(c.regulator)}</p>
-  <div class="verdict v-${c.level === "purple" ? "purple" : "red"}">${badge(c.level)} ${badge(c.status, CST)}<span class="big">${esc(c.summary)}</span></div>
-  <div class="grid g2"><div class="card"><h2>المهل</h2><table>
-  <tr><td>فُتح</td><td>${dt(c.opened_ts)}</td></tr><tr><td>التأكيد</td><td>${sla}</td></tr>
-  <tr><td>الإجراء (خلال 24 ساعة)</td><td>${c.action_ts ? dt(c.action_ts) + " · " + esc(c.action_note) : "—"}</td></tr>
-  <tr><td>التحقق (24 ساعة سليمة)</td><td>${c.verified_ts ? "اكتمل " + dt(c.verified_ts) : c.status === "verifying" ? `جاري: ${num(c.green_run)} من 288 دورة` : "—"}</td></tr>
-  <tr><td>الرفع للجهة الرقابية (72 ساعة)</td><td>${c.esc_regulator ? "<b>جاهز للرفع حسب الاتفاق</b>" : "—"}</td></tr>
-  <tr><td>أعلى فرق بنزين</td><td>${num(c.peak_dB, 1)} ppb عند الحساس (≈ ${num(c.peak_dB * c.dilution / 1000, 1)} ppm في المدخنة)</td></tr></table>
-  <div class="row noprint" style="margin-top:10px">
-  ${fac && c.status === "open" ? `<button class="btn" id="ack">تأكيد الاستلام</button>` : ""}
-  ${fac && ["open", "acknowledged"].includes(c.status) ? `<button class="btn org" id="act">تسجيل الإجراء</button>` : ""}
-  ${etma && c.status !== "closed" ? `<button class="btn ${c.verified_ts ? "" : "sec"}" id="close">${c.verified_ts ? "إغلاق البلاغ" : "إغلاق استثنائي"}</button>` : ""}
-  <button class="btn sec" id="note">إضافة ملاحظة</button><a class="btn sec" href="#incident-${c.id}">تقرير الحادثة</a></div></div>
-  <div class="card"><h2>سجل البلاغ</h2><ul class="timeline">${c.events.map(e => `<li><b>${esc(e.event)}</b> — ${esc(e.actor)}<br><small>${dt(e.ts)} ${e.note ? "· " + esc(e.note) : ""}</small></li>`).join("")}</ul></div></div>
-  <div class="card" style="margin-top:14px"><h2>أول ساعة بعد فتح البلاغ</h2><div class="scroll"><table><tr><th>الوقت</th><th>بنزين قبل</th><th>بنزين بعد</th><th>الفرق</th><th>تولوين قبل</th><th>تولوين بعد</th><th>الحالة</th></tr>
-  ${c.window.map(w => `<tr><td>${dt(w.ts)}</td><td class="n">${num(w.b0, 1)}</td><td class="n">${num(w.b1, 1)}</td><td class="n">${num(w.dB, 1)}</td><td class="n">${num(w.t0, 1)}</td><td class="n">${num(w.t1, 1)}</td><td>${badge(w.status)}</td></tr>`).join("")}</table></div></div>`);
-  const post = async (p, b) => { try { await api(`cases/${id}/${p}`, {body: b}); route(); } catch (x) { toast(x.message); } };
-  if ($("#ack")) $("#ack").onclick = () => post("ack", {});
-  if ($("#act")) $("#act").onclick = () => { modal(`<h2>تسجيل الإجراء</h2><p class="sub">لو الإجراء تبديل كربون، استخدموا زر "بدء/إنهاء تبديل الكربون" في لوحة الجهاز عشان مِسبار يوقف التنبيهات وقت الصيانة.</p><form id="xf"><label>وش سويتوا؟<textarea name="note" required rows="3"></textarea></label><button class="btn">حفظ</button></form>`);
-    $("#xf").onsubmit = e => { e.preventDefault(); closeModal(); post("action", form(e.target)); }; };
-  if ($("#note")) $("#note").onclick = () => { modal(`<h2>ملاحظة</h2><form id="nf"><label><textarea name="note" required rows="3"></textarea></label><button class="btn">حفظ</button></form>`);
-    $("#nf").onsubmit = e => { e.preventDefault(); closeModal(); post("note", form(e.target)); }; };
-  if ($("#close")) $("#close").onclick = () => { modal(`<h2>إغلاق البلاغ</h2><form id="cf"><label>ملاحظة الإغلاق${c.verified_ts ? "" : " (سبب الإغلاق الاستثنائي)"}<textarea name="note" ${c.verified_ts ? "" : "required"} rows="3"></textarea></label><button class="btn">إغلاق</button></form>`);
-    $("#cf").onsubmit = e => { e.preventDefault(); closeModal(); const f = form(e.target); f.force = !c.verified_ts; post("close", f); }; };
+  const c = await api(`cases/${id}`);
+  await demoClock();
+  const dlRow = (title, sub, when, state, cls) => `<div class="d"><div><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</div><div>${when || "—"}</div><div class="${cls}">${state}</div></div>`;
+  const left = (dl) => { if (!CLOCK) return ""; const h = hDiff(dl, CLOCK); return h >= 0 ? `متبقٍ ${vu(dur(h))}` : `متأخر ${vu(dur(-h))}`; };
+  const ackDl = addH(c.opened_ts, 1), actDl = addH(c.opened_ts, 24), regDl = addH(c.opened_ts, 72);
+  const dls = [
+    dlRow(`فتح البلاغ تلقائيًا · المستوى ${LV[c.level] || c.level}`, "", dv(c.opened_ts), "تم", "st-done"),
+    dlRow("تأكيد الاستلام · خلال ساعة", "مدير المنشأة أو المهندس أو المدير", `المهلة ${dv(ackDl)}`, c.ack_ts ? `تم ${dv(c.ack_ts)}` : c.esc_manager ? "متأخر · صُعّد للمدير" : c.status === "closed" ? "—" : left(ackDl), c.ack_ts ? "st-done" : c.esc_manager ? "st-late" : "st-wait"),
+    dlRow("تسجيل الإجراء · خلال 24 ساعة", "تبديل الكربون يُسجَّل من «بدء/إنهاء تبديل الكربون»", `المهلة ${dv(actDl)}`, c.action_ts ? `تم ${dv(c.action_ts)}${c.action_note ? ` · ${esc(c.action_note)}` : ""}` : c.status === "closed" || c.status === "verifying" ? "—" : left(actDl), c.action_ts ? "st-done" : CLOCK && hDiff(actDl, CLOCK) < 0 && !["closed", "verifying"].includes(c.status) ? "st-late" : "st-wait"),
+    dlRow("التحقق · 24 ساعة سليمة", "يبدأ بعد الإجراء أو انتهاء تبديل الكربون", c.verified_ts ? dv(c.verified_ts) : "", c.verified_ts ? "اكتمل" : c.status === "verifying" ? `جاري: ${vu(num(c.green_run))} من 288 دورة` : `${vu(num(c.green_run || 0))} من 288 دورة · لم يبدأ`, c.verified_ts ? "st-done" : c.status === "verifying" ? "st-run" : "st-wait"),
+    dlRow("الإغلاق · ETMA", "إغلاق عادي بعد التحقق، أو استثنائي مع سبب", c.closed_ts ? dv(c.closed_ts) : "", c.closed_ts ? "مغلق" : "لم يُغلق", c.closed_ts ? "st-done" : "st-wait"),
+    dlRow("الرفع للجهة الرقابية · 72 ساعة", "إذا لم يُغلق البلاغ حسب الاتفاق", dv(regDl), c.status === "closed" ? "—" : c.esc_regulator ? "جاهز للرفع حسب الاتفاق" : CLOCK ? `بعد ${vu(dur(hDiff(regDl, CLOCK)))}` : "—", c.esc_regulator && c.status !== "closed" ? "st-late" : "st-wait")].join("");
+  const peak = `<p class="mt12"><b>أعلى فرق بنزين (بعد − قبل):</b> ${vu(num(c.peak_dB, 1), "ppb")} عند الحساس (≈ ${vu(num(c.peak_dB * c.dilution / 1000, 1), "ppm")} في المدخنة)</p>${c.peak_dB < 0 ? `<p class="cap">قيمة سالبة: البنزين بعد الجهاز أقل من قبله.</p>` : ""}`;
+  const rows = c.window.map(w => ({t: w.ts, b0: w.b0, b1: w.b1, status: w.status}));
+  const cid = mount("casech", devChart, rows, {stepMin: 5});
+  const btns = caseButtons(c);
+  await shell("home", `البلاغ <span class="mono">${esc(c.code)}</span>`, `<div class="stack"><p class="mut" style="margin:0">${esc(c.fname)} <span class="mono">${esc(c.fcode)}</span> · <span class="mono">${esc(c.scode)}</span> · ${esc(c.regulator)}</p>
+    ${verdictStrip(c.level === "purple" ? "purple" : c.status === "closed" ? "green" : "red", esc(c.summary), "", "", `${tag(c.level)} ${tag(c.status, CST)}`)}
+    <div class="row noprint sticky-act" id="case-acts">${btns}</div><p class="cap" style="margin-top:-12px">الأزرار حسب الدور: التأكيد والإجراء للمنشأة والمدير · الإغلاق لـ ETMA والمدير، ويصبح «إغلاق البلاغ» بعد اكتمال التحقق.</p>
+    <div class="g84"><div class="stack">${panel("المهل حسب اتفاق البرنامج", `<div class="dl">${dls}</div>${peak}`, {act: prov("rule")})}
+    ${panel("أول ساعة بعد فتح البلاغ", `${LEG_DEV}<div class="fig h-md mt8" id="${cid}"></div><div class="tbl-wrap mt12"><table><thead><tr><th>الوقت</th><th class="n">بنزين قبل</th><th class="n">بنزين بعد</th><th class="n">الفرق</th><th class="n">تولوين قبل</th><th class="n">تولوين بعد</th><th>الحالة</th></tr></thead><tbody>
+      ${c.window.map(w => `<tr><td>${dv(w.ts)}</td><td class="n">${num(w.b0, 1)}</td><td class="n">${num(w.b1, 1)}</td><td class="n">${vu(num(w.dB, 1))}</td><td class="n">${num(w.t0, 1)}</td><td class="n">${num(w.t1, 1)}</td><td>${tag(w.status)}</td></tr>`).join("")}</tbody></table></div>`,
+      {meta: "كل 5 دقائق · ppb عند الحساس", act: prov("sim")})}</div>
+    <div class="stack">${panel("سجل البلاغ", `<ul class="timeline">${c.events.map(e => `<li><b>${esc(e.event)}</b> — ${esc(e.actor)}<small>${dv(e.ts)}${e.note ? " · " + esc(e.note) : ""}</small></li>`).join("")}</ul>`)}</div></div></div>`,
+    {crumbs: `<a href="#home">نظرة عامة</a> › <a href="#cases">البلاغات</a> › <span class="mono">${esc(c.code)}</span>`});
+  wireCaseActs($("#main"), [c]); drawCharts(); autoRefresh();
+}
+function incidentDoc(c) {
+  return `<article class="doc"><div class="dh">${LOGO.replace(/#F3EFE6/g, "#0B2233")}<div><h1>تقرير حادثة انبعاثات</h1><div class="cap">مُعد آليًا من مِسبار لتقديمه للجهة الرقابية. البيانات من حساس قياس مقارن قبل جهاز المعالجة وبعده.</div></div><span class="right mono"><b>${esc(c.code)}</b></span></div>
+  <table class="kv"><tbody><tr><td>المنشأة</td><td>${esc(c.fname)} (<span class="mono">${esc(c.fcode)}</span>)</td></tr><tr><td>السجل التجاري</td><td class="mono">${esc(c.cr_number)}</td></tr><tr><td>الترخيص البيئي</td><td class="mono">${esc(c.env_license || "—")}</td></tr>
+  <tr><td>الموقع</td><td>${esc(c.city)} · ${esc(c.address || "")}</td></tr><tr><td>الجهة الرقابية</td><td>${esc(c.regulator)}</td></tr>
+  <tr><td>الجهاز</td><td><span class="mono">${esc(c.scode)}</span> · نسبة التخفيف ${vu("1:" + num(c.dilution))}</td></tr><tr><td>المستوى</td><td>${LV[c.level]}</td></tr>
+  <tr><td>بداية الحادثة</td><td>${dv(c.opened_ts)}</td></tr><tr><td>الحالة</td><td>${CST[c.status]} ${c.closed_ts ? "· أُغلق " + dv(c.closed_ts) : ""}</td></tr>
+  <tr><td>الوصف</td><td>${esc(c.summary)}</td></tr><tr><td>أعلى فرق بنزين</td><td>${vu(num(c.peak_dB, 1), "ppb")} عند الحساس ≈ ${vu(num(c.peak_dB * c.dilution / 1000, 1), "ppm")} في المدخنة</td></tr></tbody></table>
+  <h2>القراءات (أول 6 ساعات)</h2><table><thead><tr><th>الوقت</th><th class="n">بنزين قبل</th><th class="n">بنزين بعد</th><th class="n">تولوين قبل</th><th class="n">تولوين بعد</th><th>الحالة</th></tr></thead><tbody>
+  ${c.window.map(w => `<tr><td>${dv(w.ts)}</td><td class="n">${num(w.b0, 1)}</td><td class="n">${num(w.b1, 1)}</td><td class="n">${num(w.t0, 1)}</td><td class="n">${num(w.t1, 1)}</td><td>${LV[w.status]}</td></tr>`).join("")}</tbody></table>
+  <h2>الإجراءات</h2><ul>${c.events.map(e => `<li>${dv(e.ts)} — ${esc(e.event)} (${esc(e.actor)}) ${esc(e.note || "")}</li>`).join("")}</ul>
+  <p class="cap">القيم بالأجزاء في المليار عند الحساس بعد التخفيف. الأرقام الحالية من بيانات محاكاة.</p></article>`;
 }
 async function pageIncident(id) {
   const c = await api(`reports/incident/${id}`);
-  await shell("reports", "", `<div class="noprint row" style="margin-bottom:12px"><button class="btn" onclick="window.print()">طباعة / حفظ PDF</button><a class="btn sec" href="#case-${c.id}">رجوع للبلاغ</a></div>
-  <div class="card"><div class="row">${LOGO.replace(/#F3EFE6/g, "#0E2A3B")}<h1 style="margin:0">تقرير حادثة انبعاثات</h1><span class="right mono">${esc(c.code)}</span></div>
-  <p class="sub">مُعد آليًا من مِسبار لتقديمه للجهة الرقابية. البيانات من حساس قياس مقارن قبل جهاز المعالجة وبعده.</p>
-  <table><tr><td>المنشأة</td><td>${esc(c.fname)} (${esc(c.fcode)})</td></tr><tr><td>السجل التجاري</td><td class="mono">${esc(c.cr_number)}</td></tr><tr><td>الترخيص البيئي</td><td class="mono">${esc(c.env_license || "—")}</td></tr>
-  <tr><td>الموقع</td><td>${esc(c.city)} · ${esc(c.address || "")}</td></tr><tr><td>الجهة الرقابية</td><td>${esc(c.regulator)}</td></tr>
-  <tr><td>الجهاز</td><td>${esc(c.scode)} · نسبة التخفيف 1:${num(c.dilution)}</td></tr><tr><td>المستوى</td><td>${LV[c.level]}</td></tr>
-  <tr><td>بداية الحادثة</td><td>${dt(c.opened_ts)}</td></tr><tr><td>الحالة</td><td>${CST[c.status]} ${c.closed_ts ? "· أُغلق " + dt(c.closed_ts) : ""}</td></tr>
-  <tr><td>الوصف</td><td>${esc(c.summary)}</td></tr><tr><td>أعلى فرق بنزين</td><td>${num(c.peak_dB, 1)} ppb عند الحساس ≈ ${num(c.peak_dB * c.dilution / 1000, 1)} ppm في المدخنة</td></tr></table>
-  <h2 style="margin-top:14px">القراءات (أول 6 ساعات)</h2><table><tr><th>الوقت</th><th>بنزين قبل</th><th>بنزين بعد</th><th>تولوين قبل</th><th>تولوين بعد</th><th>الحالة</th></tr>
-  ${c.window.map(w => `<tr><td>${dt(w.ts)}</td><td class="n">${num(w.b0, 1)}</td><td class="n">${num(w.b1, 1)}</td><td class="n">${num(w.t0, 1)}</td><td class="n">${num(w.t1, 1)}</td><td>${LV[w.status]}</td></tr>`).join("")}</table>
-  <h2 style="margin-top:14px">الإجراءات</h2><ul>${c.events.map(e => `<li>${dt(e.ts)} — ${esc(e.event)} (${esc(e.actor)}) ${esc(e.note || "")}</li>`).join("")}</ul>
-  <p class="sub">القيم بالأجزاء في المليار عند الحساس بعد التخفيف. الأرقام الحالية من بيانات محاكاة.</p></div>`);
+  await shell("reports", `تقرير الحادثة <span class="mono">${esc(c.code)}</span>`, `<div class="noprint row" style="margin-bottom:16px"><button class="btn" id="inc-print">طباعة / حفظ PDF</button><button class="btn sec" id="inc-pdf">تنزيل PDF</button><a class="btn sec" href="#case-${c.id}">رجوع للبلاغ</a></div>${incidentDoc(c)}`,
+    {crumbs: `<a href="#reports">التقارير والتحليلات</a> › تقرير حادثة`});
+  $("#inc-print").onclick = () => window.print();
+  $("#inc-pdf").onclick = () => downloadPdf($("#inc-pdf"), "incident", {case: c.id});
+}
+
+/* ------------------------- facilities: directory + profile (4.5) ------------------------- */
+const FD = {q: "", city: "", ftype: "", reg: "", st: "all", sel: new Set()};
+async function pageFacilities() {
+  if (!isOps()) return pageFacility(null);
+  const fs = await get("facilities");
+  const cnt = k => k === "all" ? fs.length : fs.filter(f => f.status === k).length;
+  const opt = (arr, cur, all) => `<option value="">${all}</option>${arr.map(v => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("")}`;
+  const uniq = k => [...new Set(fs.map(f => f[k]).filter(Boolean))];
+  const filters = `<div class="filters"><input type="search" id="fd-q" placeholder="بحث بالاسم أو الرقم أو السجل التجاري" aria-label="بحث" value="${esc(FD.q)}">
+    <select id="fd-city" aria-label="المدينة">${opt(uniq("city"), FD.city, "كل المدن")}</select><select id="fd-ftype" aria-label="النشاط">${opt(uniq("ftype"), FD.ftype, "كل الأنشطة")}</select><select id="fd-reg" aria-label="الجهة الرقابية">${opt(uniq("regulator"), FD.reg, "كل الجهات الرقابية")}</select></div>
+    <div class="mt12">${segm("fd-st", [["all", `الكل <span class="cnt">${cnt("all")}</span>`], ["active", `مفعّلة <span class="cnt">${cnt("active")}</span>`], ["pending", `قيد المراجعة <span class="cnt">${cnt("pending")}</span>`], ["rejected", `مرفوضة <span class="cnt">${cnt("rejected")}</span>`], ["suspended", `موقوفة <span class="cnt">${cnt("suspended")}</span>`]], FD.st, "حالة المنشأة")}</div>`;
+  await shell("facilities", "المنشآت", `<div class="stack">${panel("دليل المنشآت", `${filters}<div id="fd-list" class="mt12"></div>`, {act: can.users() ? `<button class="btn" id="fd-add">+ إضافة منشأة</button>` : "", foot: "حالة الرصد لكل منشأة تظهر في «نظرة عامة» وفي ملفها"})}<div id="fd-cmp"></div></div>`);
+  const draw = () => {
+    const q = FD.q.toLowerCase(), L = fs.filter(f => (FD.st === "all" || f.status === FD.st) && (!FD.city || f.city === FD.city) && (!FD.ftype || f.ftype === FD.ftype) && (!FD.reg || f.regulator === FD.reg)
+      && (!q || [f.name, f.code, f.cr_number].some(v => String(v || "").toLowerCase().includes(q))));
+    $("#fd-list").innerHTML = (L.length ? `<div class="tbl-wrap"><table class="cards"><thead><tr><th><span class="sr">تحديد</span></th><th>المنشأة</th><th>الرقم</th><th>السجل التجاري</th><th>المدينة</th><th>النشاط</th><th>الجهة الرقابية</th><th>حالة الطلب</th><th class="n">أجهزة</th><th class="n">بلاغات مفتوحة</th><th>قُبلت</th>${FD.st === "pending" ? "<th></th>" : ""}</tr></thead><tbody>
+      ${L.map(f => `<tr><td><input type="checkbox" data-sel="${f.id}" aria-label="تحديد ${esc(f.name)}" ${FD.sel.has(f.id) ? "checked" : ""}></td><td data-l="المنشأة"><a href="#fac-${f.id}"><b>${esc(f.name)}</b></a></td><td data-l="الرقم" class="mono">${esc(f.code || "—")}</td><td data-l="السجل التجاري" class="mono">${esc(f.cr_number)}</td>
+      <td data-l="المدينة">${esc(f.city)}</td><td data-l="النشاط">${esc(f.ftype)}</td><td data-l="الجهة الرقابية" style="font-size:12px">${esc(f.regulator)}</td><td data-l="حالة الطلب">${tag(f.status, FST)}</td><td class="n" data-l="أجهزة">${f.sensors.length}</td><td class="n" data-l="بلاغات مفتوحة">${f.open_cases}</td><td data-l="قُبلت">${f.approved_at ? dv(f.approved_at) : "—"}</td>
+      ${FD.st === "pending" ? `<td>${can.approve() ? `<div class="row"><button class="btn sm" data-appr="${f.id}">قبول</button><button class="btn sm crit" data-rej="${f.id}">رفض</button></div>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>`
+      : empty(FD.st === "pending" ? "لا توجد طلبات قيد المراجعة الآن." : FD.st === "suspended" ? "لا توجد منشآت موقوفة. (الإيقاف غير متاح في الخادم الحالي.)" : "لا توجد منشآت تطابق التصفية."))
+      + `<div class="row mt12 noprint"><span class="cap">محدد: ${FD.sel.size}</span><button class="btn sm sec" id="fd-cmp-btn" ${FD.sel.size ? "" : "disabled"}>قارن المحدد</button></div>`;
+    $$("[data-sel]").forEach(c => c.onchange = () => { const i = +c.dataset.sel; c.checked ? FD.sel.add(i) : FD.sel.delete(i); draw(); });
+    $("#fd-cmp-btn").onclick = compare; wireApprovals($("#fd-list"));
+  };
+  const compare = safe(async () => {
+    const ids = [...FD.sel]; const r = await api(`ai/compare?ids=${ids.join(",")}`);
+    const missing = ids.filter(i => { const f = fs.find(x => x.id === i); return f && !r.rows.find(x => x.code === f.code); }).map(i => fs.find(x => x.id === i));
+    $("#fd-cmp").innerHTML = panel("مقارنة المنشآت المحددة", `<div class="tbl-wrap"><table class="cards"><thead><tr><th>المنشأة</th><th>الجهاز</th><th>الحالة الآن</th><th class="n wrap">إزالة البنزين 30 يومًا (متوسط · أدنى)</th><th class="n wrap">أعلى قيمة للمدخنة 30 يومًا</th><th class="n wrap">ساعات أحمر · أصفر (30 يومًا)</th><th class="n wrap">بلاغات 90 يومًا</th><th class="n wrap">متوسط زمن التأكيد</th></tr></thead><tbody>
+      ${r.rows.map(x => `<tr><td data-l="المنشأة"><b>${esc(x.facility.split(" — ")[0])}</b> <span class="mono">${esc(x.code)}</span></td><td class="mono" data-l="الجهاز">${esc(x.sensor)}</td><td data-l="الحالة الآن">${tag(x.status_now)}</td><td class="n" data-l="الإزالة">${vu(pct(x.removal_benzene_mean_30d, 1) + " · " + pct(x.removal_benzene_min_30d, 1))}</td>
+      <td class="n" data-l="المدخنة">${vu(num(x.stack_voc_max_mg_m3_30d, 1), "mg/m³")}</td><td class="n" data-l="ساعات">${vu(num(x.hours_red_30d) + " · " + num(x.hours_yellow_30d))}</td><td class="n" data-l="بلاغات">${num(x.cases_90d)}</td><td class="n" data-l="التأكيد">${x.mean_ack_h == null ? "—" : vu(num(x.mean_ack_h, 1), "ساعة")}</td></tr>`).join("")}
+      ${missing.map(f => `<tr><td><b>${esc(f.name.split(" — ")[0])}</b> <span class="mono">${esc(f.code || "")}</span></td><td colspan="7" class="cap">لا جهاز · لا ترجع بيانات مقارنة</td></tr>`).join("")}</tbody></table></div>`,
+      {pad: false, meta: `<code>/api/ai/compare?ids=${ids.join(",")}</code>`, act: prov("derived", "مشتق من قراءات الأجهزة"), foot: "المنشأة بدون جهاز مِسبار لا ترجع لها بيانات مقارنة. القيم من قراءات محاكاة."});
+    $("#fd-cmp").scrollIntoView({behavior: "smooth", block: "start"});
+  });
+  let qt; $("#fd-q").oninput = e => { clearTimeout(qt); qt = setTimeout(() => { FD.q = e.target.value; draw(); }, 150); };
+  ["city", "ftype", "reg"].forEach(k => $("#fd-" + k).onchange = e => { FD[k] = e.target.value; draw(); });
+  onSeg("fd-st", v => { FD.st = v; $$("#fd-st button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); draw(); });
+  if ($("#fd-add")) $("#fd-add").onclick = addFacilityPanel;
+  draw();
+}
+function regFields() {
+  const opt = a => a.map(v => `<option>${esc(v)}</option>`).join("");
+  return `<h3>بيانات المنشأة</h3><label>اسم المنشأة<input name="name" required maxlength="120"></label>
+  <div class="g2" style="gap:12px"><label>رقم السجل التجاري (10 أرقام)<input name="cr_number" required pattern="\\d{10}" inputmode="numeric"></label><label>رقم الترخيص البيئي<input name="env_license" maxlength="40"></label></div>
+  <div class="g2" style="gap:12px"><label>المدينة<select name="city">${opt(META.cities)}</select></label><label>نوع النشاط<select name="ftype">${opt(META.ftypes)}</select></label></div>
+  <label>الجهة الرقابية<select name="regulator">${opt(META.regulators)}</select></label><label>العنوان<input name="address" maxlength="200"></label>
+  <div class="g2" style="gap:12px"><label>خط العرض (اختياري)<input name="lat" inputmode="decimal"></label><label>خط الطول (اختياري)<input name="lon" inputmode="decimal"></label></div>
+  <h3>حساب مدير المنشأة</h3><div class="g2" style="gap:12px"><label>الاسم<input name="mgr_name" required></label><label>الجوال<input name="mgr_phone" required inputmode="tel"></label></div>
+  <label>البريد الإلكتروني<input name="mgr_email" type="email" required></label><label>كلمة المرور (8 خانات على الأقل)<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+  <label class="chk"><input type="checkbox" name="agree"><span>أوافق على اتفاق برنامج التحقق: بيانات القياس ملك المنشأة، وETMA تشوف نتائج الدورات والبلاغات فقط، والبلاغ اللي ما ينقفل خلال 72 ساعة يُرفع للجهة الرقابية، وفي الطوارئ تبلّغ المنشأة المركز الوطني فورًا.</span></label>`;
+}
+function addFacilityPanel() {
+  modal(`<h2>إضافة منشأة</h2><p class="sub">نفس نموذج التسجيل: يُرسل الطلب ثم يتبع مسار القبول المعتاد.</p><form id="af">${regFields()}<div id="ae" class="err"></div><div class="row"><button class="btn">إرسال الطلب</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+  $("#af").onsubmit = async e => { e.preventDefault(); $("#ae").textContent = ""; try { const r = await api("register", {body: form(e.target)}); closeModal(); toast(`تم إرسال الطلب #${r.facility_id}`); route(); } catch (x) { $("#ae").textContent = x.message; } };
+}
+async function pageFacility(fid, tab) {
+  const own = !fid; fid = fid || (ME.facility && ME.facility.id);
+  if (!fid) return pageHome();
+  const f = await get(`facilities/${fid}`), active = f.status === "active";
+  const base = own ? "#facility" : `#fac-${fid}`;
+  const T = [...(active ? [["monitor", "الرصد"]] : []), ["file", "الملف"], ["carbon", "الصيانة والكربون"], ["cases", "البلاغات"], ["reports", "التقارير"]];
+  const def = own || !active ? "file" : "monitor";
+  if (!T.find(t => t[0] === tab)) tab = def;
+  const cs = (await get("cases").catch(() => [])).filter(c => c.facility_id === fid), open = cs.filter(c => c.status !== "closed");
+  const tabs = T.map(([k, l]) => `<a class="tab ${k === tab ? "on" : ""}" ${k === tab ? 'aria-current="page"' : ""} href="${base}${k === def ? "" : "/" + k}">${l}${k === "cases" && open.length ? ` <span class="cnt">${open.length}</span>` : ""}</a>`).join("");
+  const head = `<div class="row" style="gap:8px 16px">${tag(f.status, FST)}<span>رقم المنشأة <b class="mono">${esc(f.code || "لم يُعيّن")}</b></span><span class="mut">${esc(f.city)} · ${esc(f.ftype)}</span>
+    ${active ? `<span>الحالة الآن ${tag(f.worst)}</span>` : ""}${open.map(c => `<a class="tag t-open" href="#case-${c.id}">بلاغ مفتوح <span class="mono">${esc(c.code)}</span></a>`).join(" ")}</div>`;
+  let body = "", after = () => {};
+  if (tab === "monitor") { const m = await facMonitor(fid, 72); body = m.html; after = () => { wireSensor(); wireCaseActs($("#main"), m.open); }; }
+  else if (tab === "file") { body = facFile(f); after = () => wireFile(f); }
+  else if (tab === "carbon") { const r = await facCarbon(f); body = r; after = () => wireSensor(); }
+  else if (tab === "cases") { body = panel(`بلاغات المنشأة (${cs.length})`, casesTable(cs, {noFac: true}), {pad: !cs.length}); after = () => wireCases(); }
+  else { body = panel("التقارير", `<p class="mut">التقارير تُجهَّز من مساحة «التقارير والتحليلات» لهذه المنشأة.</p><div class="row">
+    <button class="btn sec" data-rep="monthly">التقرير الشهري</button><button class="btn sec" data-rep="report">التقرير التحليلي</button>${can.notice() ? `<button class="btn sec" data-rep="notice">مسودة إشعار تحذيري</button>` : ""}</div>`);
+    after = () => $$("[data-rep]").forEach(b => b.onclick = () => { REP.type = b.dataset.rep; REP.fac = fid; go("reports"); }); }
+  await shell(own ? "facility" : "facilities", esc(f.name), `<div class="stack">${head}${body}</div>`, {tabs, crumbs: own ? "" : `<a href="#facilities">المنشآت</a> › ${esc(f.name.split(" — ")[0])}`});
+  after(); if (tab === "monitor") autoRefresh();
+}
+function facFile(f) {
+  const ed = can.editFac(), ops = can.sensors();
+  const units = f.units.length ? `<div class="tbl-wrap"><table><thead><tr><th>الرمز</th><th>الاسم</th><th>النوع</th><th class="n">الكربون</th><th class="n">جدول التبديل</th><th>آخر تبديل</th></tr></thead><tbody>${f.units.map(u => `<tr><td class="mono">${esc(u.code)}</td><td>${esc(u.name)}</td><td>${esc(META.utypes[u.utype] || u.utype)}</td><td class="n">${u.carbon_lb != null ? vu(num(u.carbon_lb)) + " رطل" : "—"}</td><td class="n">${u.change_days != null ? num(u.change_days) + " يومًا" : "—"}</td><td>${dv(u.last_change)}</td></tr>`).join("")}</tbody></table></div>` : empty("لا توجد أجهزة معالجة.", true);
+  const sens = f.sensor_rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>الرمز</th><th>يراقب</th><th>المفتاح</th><th>التخفيف</th><th>آخر قراءة</th><th>الحالة الآن</th><th></th></tr></thead><tbody>${f.sensor_rows.map(s => { const sm = f.sensors.find(x => x.id === s.id) || {};
+    return `<tr><td class="mono">${esc(s.code)}</td><td class="mono">${esc((f.units.find(u => u.id === s.unit_id) || {}).code || "—")}</td><td class="mono">…${esc(s.key_last4)}</td><td>${vu("1:" + num(s.dilution))}</td><td>${dv(s.last_seen)}</td><td>${tag(sm.status || "none")}</td><td>${ops ? `<button class="btn sm sec" data-rot="${s.id}" data-code="${esc(s.code)}">مفتاح جديد</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : empty("لا توجد أجهزة مِسبار مسجّلة.", true);
+  const contacts = f.contacts.length ? `<div class="tbl-wrap"><table class="cards"><thead><tr><th>الاسم</th><th>الدور</th><th>الجوال</th><th>البريد</th><th>مناوب</th><th></th></tr></thead><tbody>${f.contacts.map(c => `<tr><td data-l="الاسم">${esc(c.name)}</td><td data-l="الدور">${esc(c.role)}</td><td data-l="الجوال" class="mono">${esc(c.phone)}</td><td data-l="البريد" class="mono">${esc(c.email)}</td><td data-l="مناوب">${c.on_call ? "نعم" : "—"}</td><td>${ed ? `<button class="btn sm crit" data-delc="${c.id}">حذف</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : empty("لا توجد جهات اتصال.", true);
+  const users = `<div class="tbl-wrap"><table><thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th></tr></thead><tbody>${f.users.map(x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.email)}</td><td><span class="role-tag">${ROLE[x.role] || esc(x.role)}</span></td></tr>`).join("")}</tbody></table></div>`;
+  const kv = `<table class="kv" id="ff-view"><tbody><tr><td>الاسم</td><td>${esc(f.name)}</td></tr><tr><td>السجل التجاري</td><td class="mono">${esc(f.cr_number)}</td></tr><tr><td>الترخيص البيئي</td><td class="mono">${esc(f.env_license || "—")}</td></tr>
+    <tr><td>المدينة</td><td>${esc(f.city)}</td></tr><tr><td>النشاط</td><td>${esc(f.ftype)}</td></tr><tr><td>الجهة الرقابية</td><td>${esc(f.regulator)}</td></tr><tr><td>العنوان</td><td>${esc(f.address || "—")}</td></tr>
+    <tr><td>الإحداثيات</td><td>${f.lat != null && f.lon != null ? vu(num(f.lat, 2) + ", " + num(f.lon, 2)) : "—"}</td></tr><tr><td>اتفاق البرنامج</td><td>${dv(f.agreement_at)}</td></tr><tr><td>القبول</td><td>${f.approved_at ? dv(f.approved_at) : "—"}</td></tr></tbody></table>`;
+  const frm = ed ? `<form id="ff" hidden><label>الاسم<input name="name" value="${esc(f.name)}"></label>
+    <div class="g2" style="gap:12px"><label>المدينة<select name="city">${META.cities.map(c => `<option ${c === f.city ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+    <label>النشاط<select name="ftype">${META.ftypes.map(c => `<option ${c === f.ftype ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label></div>
+    <label>الجهة الرقابية<select name="regulator">${META.regulators.map(c => `<option ${c === f.regulator ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+    <label>الترخيص البيئي<input name="env_license" value="${esc(f.env_license || "")}"></label><label>العنوان<input name="address" value="${esc(f.address || "")}"></label>
+    <div class="row"><button class="btn">حفظ</button><button type="button" class="btn sec" id="ff-cancel">إلغاء</button></div></form>` : "";
+  return `<div class="g2">${panel("بيانات المنشأة", kv + frm, {meta: "تعديل: مدير المنشأة والمدير", act: ed ? `<button class="btn sm sec" id="ff-edit">تعديل</button>` : ""})}
+    ${panel("المستخدمون", users, {act: ed ? `<button class="btn sm sec" id="addu">+ إضافة مستخدم</button>` : "", pad: false})}</div>
+    ${panel("أجهزة المعالجة", units, {act: ed ? `<button class="btn sm sec" id="addunit">+ إضافة جهاز معالجة</button>` : "", pad: !f.units.length})}
+    ${panel("أجهزة مِسبار", sens, {meta: "تسجيل الجهاز وتجديد المفتاح: ETMA والمدير", act: ops && f.status === "active" ? `<button class="btn sm" id="addsens">+ تسجيل جهاز مِسبار</button>` : "", pad: !f.sensor_rows.length,
+      foot: "المفتاح يظهر مرة واحدة عند التسجيل، ويُحفظ في البوابة الطرفية · البوابة ترسل إلى <code>POST /api/ingest</code> مع <code>X-Device-Key</code> · تجديد المفتاح يوقف القديم فورًا"})}
+    ${panel("جهات الاتصال للتنبيهات", contacts, {act: ed ? `<button class="btn sm sec" id="addc">+ إضافة جهة اتصال</button>` : "", pad: !f.contacts.length, foot: "المناوبون يصلهم الاتصال الآلي والرسائل في الطوارئ"})}`;
+}
+function wireFile(f) {
+  const fid = f.id;
+  if ($("#ff-edit")) { $("#ff-edit").onclick = () => { $("#ff").hidden = false; $("#ff-view").hidden = true; $("#ff-edit").hidden = true; $("#ff [name=name]").focus(); };
+    $("#ff-cancel").onclick = () => { $("#ff").hidden = true; $("#ff-view").hidden = false; $("#ff-edit").hidden = false; };
+    $("#ff").onsubmit = safe(async e => { e.preventDefault(); await api(`facilities/${fid}`, {method: "PUT", body: form(e.target)}); toast("تم الحفظ"); route(); }); }
+  if ($("#addunit")) $("#addunit").onclick = () => { modal(`<h2>إضافة جهاز معالجة</h2><form id="uf"><label>الاسم<input name="name" required></label><label>النوع<select name="utype">${Object.entries(META.utypes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+    <div class="g2" style="gap:12px"><label>كمية الكربون (رطل)<input name="carbon_lb" inputmode="decimal"></label><label>جدول التبديل (يوم)<input name="change_days" inputmode="decimal"></label></div><div class="row"><button class="btn">إضافة</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+    $("#uf").onsubmit = safe(async e => { e.preventDefault(); await api(`facilities/${fid}/units`, {body: form(e.target)}); closeModal(); route(); }); };
+  if ($("#addsens")) $("#addsens").onclick = () => { modal(`<h2>تسجيل جهاز مِسبار</h2><form id="sf"><label>جهاز المعالجة اللي يراقبه<select name="unit_id">${f.units.map(u => `<option value="${u.id}">${esc(u.code)} — ${esc(u.name)}</option>`).join("")}</select></label><label>نسبة التخفيف<input name="dilution" value="200" inputmode="numeric"></label><div class="row"><button class="btn">تسجيل</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+    $("#sf").onsubmit = safe(async e => { e.preventDefault(); const x = await api(`facilities/${fid}/sensors`, {body: form(e.target)});
+      modal(`<h2>تم تسجيل <span class="mono">${esc(x.code)}</span></h2><p>هذا مفتاح الجهاز، يظهر <b>مرة وحدة بس</b>. يُحفظ في البوابة الطرفية للجهاز:</p><div class="key">${esc(x.api_key)}</div><p class="sub mt8">البوابة ترسل القراءات إلى <span class="mono">POST /api/ingest</span> مع الترويسة <span class="mono">X-Device-Key</span>.</p><button class="btn" id="key-done">تم</button>`);
+      $("#key-done").onclick = () => { closeModal(); route(); }; }); };
+  $$("[data-rot]").forEach(b => b.onclick = () => { modal(`<h2>إصدار مفتاح جديد</h2><p>إصدار مفتاح جديد للجهاز <span class="mono">${esc(b.dataset.code)}</span> يوقف المفتاح الحالي فورًا. متأكدين؟</p><div class="row"><button class="btn crit fill" id="rot-ok">إصدار مفتاح جديد</button><button type="button" class="btn sec" data-close>إلغاء</button></div>`);
+    $("#rot-ok").onclick = safe(async () => { const x = await api(`sensors/${b.dataset.rot}/rotate-key`, {body: {}}); modal(`<h2>مفتاح جديد</h2><div class="key">${esc(x.api_key)}</div><p class="sub mt8">المفتاح القديم توقف. يظهر هذا المفتاح مرة واحدة.</p><button class="btn" id="key-done">تم</button>`); $("#key-done").onclick = () => { closeModal(); route(); }; }); });
+  if ($("#addc")) $("#addc").onclick = () => { modal(`<h2>جهة اتصال</h2><form id="cf"><label>الاسم<input name="name" required></label><label>الدور<input name="role" placeholder="مهندس البيئة / مناوب / السلامة"></label><label>الجوال<input name="phone" required></label><label>البريد<input name="email" type="email"></label><label class="chk"><input type="checkbox" name="on_call"> مناوب (يوصله اتصال الطوارئ)</label><div class="row"><button class="btn">إضافة</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+    $("#cf").onsubmit = safe(async e => { e.preventDefault(); await api(`facilities/${fid}/contacts`, {body: form(e.target)}); closeModal(); route(); }); };
+  $$("[data-delc]").forEach(b => b.onclick = safe(async () => { b.disabled = true; await api(`contacts/${b.dataset.delc}`, {method: "DELETE"}); route(); }));
+  if ($("#addu")) $("#addu").onclick = () => { modal(`<h2>إضافة مستخدم</h2><form id="af"><label>الاسم<input name="name" required></label><label>البريد<input name="email" type="email" required></label><label>الجوال<input name="phone"></label><label>الدور<select name="role"><option value="engineer">مهندس بيئة</option><option value="manager">مدير منشأة</option></select></label><label>كلمة مرور مؤقتة<input name="password" minlength="8" required></label><div class="err" id="ae"></div><div class="row"><button class="btn">إضافة</button><button type="button" class="btn sec" data-close>إلغاء</button></div></form>`);
+    $("#af").onsubmit = async e => { e.preventDefault(); try { await api(`facilities/${fid}/users`, {body: form(e.target)}); closeModal(); route(); } catch (x) { $("#ae").textContent = x.message; } }; };
+}
+async function facCarbon(f) {
+  const ser = await Promise.all(f.sensors.map(s => api(`sensors/${s.id}/series?hours=1`).catch(() => null)));
+  const units = f.units.length ? `<div class="tbl-wrap"><table><thead><tr><th>الوحدة</th><th>النوع</th><th class="n">الكربون</th><th class="n">جدول التبديل</th><th>آخر تبديل</th></tr></thead><tbody>${f.units.map(u => `<tr><td><span class="mono">${esc(u.code)}</span> ${esc(u.name)}</td><td>${esc(META.utypes[u.utype] || u.utype)}</td><td class="n">${u.carbon_lb != null ? vu(num(u.carbon_lb)) + " رطل" : "—"}</td><td class="n">${u.change_days != null ? num(u.change_days) + " يومًا" : "—"}</td><td>${dv(u.last_change)}</td></tr>`).join("")}</tbody></table></div>` : empty("لا توجد أجهزة معالجة.", true);
+  return `<div class="stack">${panel("أجهزة المعالجة والكربون", units, {pad: !f.units.length})}${ser.filter(Boolean).map(d => { const S = d.state || {}, yn = S.yn || {};
+    const mbtn = can.maint() ? (S.maintenance ? `<button class="btn" data-mend="${d.sensor.id}">إنهاء تبديل الكربون</button>` : `<button class="btn sec" data-mstart="${d.sensor.id}">بدء تبديل الكربون</button>`) : "";
+    return panel(`سجل تبديل الكربون · <span class="mono">${esc(d.sensor.code)}</span>`, `<div class="row" style="margin-bottom:12px">${S.maintenance ? tag("maintenance") : ""}<span>الاختراق الآن ${vu(yn.ratio_now == null ? "—" : pct(yn.ratio_now, 1))}</span><span class="mut">· ${YN[yn.status] || "—"}</span>${yn.hours_left != null ? `<span class="mut">· Yoon–Nelson: باقي تقريبًا ${yn.hours_left < 1 ? "أقل من ساعة" : vu(num(yn.hours_left), "ساعة")} لين 10%</span>` : ""}</div>
+      ${d.maintenance.length ? `<div class="tbl-wrap"><table><thead><tr><th>البداية</th><th>النهاية</th><th class="n">الكربون (رطل)</th><th>ملاحظة</th></tr></thead><tbody>${d.maintenance.map(m => `<tr><td>${dv(m.start_ts)}</td><td>${dv(m.end_ts)}</td><td class="n">${num(m.carbon_lb)}</td><td>${esc(m.note)}</td></tr>`).join("")}</tbody></table></div>`
+        : empty(`لا توجد عمليات تبديل مسجّلة في مِسبار لهذا الجهاز.${d.unit && d.unit.last_change ? ` آخر تبديل في بيانات الوحدة: ${dv(d.unit.last_change)}` : ""}`)}`,
+      {act: mbtn ? `<span class="noprint">${mbtn}</span>` : "", foot: "آخر 5 عمليات · بعد «إنهاء تبديل الكربون» يراقب مِسبار 24 ساعة، وأي بلاغ مفتوح ينتقل لمرحلة التحقق"}); }).join("")}</div>`;
+}
+
+/* ------------------------- reports workspace (4.6) ------------------------- */
+const REP = {type: "monthly", fac: null, month: null, days: 7, cs: null};
+const RKIND = {monthly: "التقرير الشهري", report: "تقرير تحليلي", incident: "تقرير حادثة", notice: "مسودة إشعار تحذيري"};
+async function downloadPdf(btn, kind, args) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "جاري تجهيز PDF…";
+  try {
+    const r = await fetch("/api/chat/pdf", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify({kind, args})});
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "تعذر تجهيز الملف"); }
+    const blob = await r.blob(), cd = r.headers.get("Content-Disposition") || "", m = cd.match(/filename="([^"]+)"/);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = m ? m[1] : "misbar.pdf";
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    btn.textContent = "✓ تم التنزيل";
+  } catch (e) { btn.textContent = "⚠ " + e.message; }
+  finally { setTimeout(() => { btn.disabled = false; btn.textContent = label; }, 2500); }
+}
+function monthlyDoc(d) {
+  return `<article class="doc"><div class="dh">${LOGO.replace(/#F3EFE6/g, "#0B2233")}<div><h1>التقرير الشهري — ${vu(esc(d.month))}</h1><div class="cap">${esc(d.facility.name)} (<span class="mono">${esc(d.facility.code)}</span>) · ${esc(d.facility.regulator)}</div></div><span class="right">${prov("sim", "بيانات محاكاة")}</span></div>
+  ${d.sensors.map(s => { const a = s.agg || {}; const n = a.n || 0; const share = k => n ? pct((a[k] || 0) / n, 1) : "—";
+    return `<h2>الجهاز <span class="mono">${esc(s.code)}</span></h2><div class="kpis"><div><b>${vu(num(n))}</b><small>دورة قياس</small></div><div><b>${vu(share("g"))}</b><small>أخضر</small></div><div><b>${vu(share("r"))}</b><small>أحمر/طوارئ</small></div><div><b>${vu(a.b0 ? pct(1 - a.b1 / a.b0, 1) : "—")}</b><small>متوسط إزالة البنزين</small></div></div>
+    <table><thead><tr><th>المؤشر</th><th>القيمة</th></tr></thead><tbody><tr><td>متوسط البنزين (ppb)</td><td>قبل ${vu(num(a.b0, 1))} · بعد ${vu(num(a.b1, 1))}</td></tr>
+    <tr><td>متوسط التولوين (ppb)</td><td>قبل ${vu(num(a.t0, 1))} · بعد ${vu(num(a.t1, 1))}</td></tr><tr><td>دورات الحالات الأخرى</td><td>أصفر ${vu(num(a.y))} · غير حاسم ${vu(num(a.i))} · صيانة ${vu(num(a.m))}</td></tr>
+    <tr><td>ساعات roll-up (أحمر)</td><td>${vu(num((a.r || 0) / 12, 1))}</td></tr></tbody></table>
+    <h2>البلاغات</h2>${s.cases.length ? `<table><thead><tr><th>البلاغ</th><th>المستوى</th><th>الحالة</th><th>فُتح</th><th>أُغلق</th></tr></thead><tbody>${s.cases.map(c => `<tr><td class="mono">${esc(c.code)}</td><td>${LV[c.level]}</td><td>${CST[c.status]}</td><td>${dv(c.opened_ts)}</td><td>${dv(c.closed_ts)}</td></tr>`).join("")}</tbody></table>` : "<p class='mut'>لا يوجد.</p>"}
+    <h2>تبديلات الكربون</h2>${s.maintenance.length ? `<table><thead><tr><th>البداية</th><th>النهاية</th><th class="n">الكمية</th></tr></thead><tbody>${s.maintenance.map(m => `<tr><td>${dv(m.start_ts)}</td><td>${dv(m.end_ts)}</td><td class="n">${vu(num(m.carbon_lb))} رطل</td></tr>`).join("")}</tbody></table>` : "<p class='mut'>لا يوجد.</p>"}`; }).join("") || empty("لا توجد أجهزة لهذه المنشأة.")}
+  <p class="cap mt12">بيانات محاكاة. التقرير يُرسل للمنشأة وETMA، وETMA تضمّنه في تقريرها الدوري للجهة الرقابية.</p></article>`;
+}
+function analyticDoc(r) {
+  const NM = {green: "سليم", yellow: "إنذار مبكر", red: "بلاغ", purple: "طوارئ", inconclusive: "غير حاسم", maintenance: "صيانة"};
+  return `<article class="doc"><div class="dh">${LOGO.replace(/#F3EFE6/g, "#0B2233")}<div><h1>تقرير تحليلي · آخر ${r.days} ${r.days > 10 ? "يومًا" : "أيام"}</h1><div class="cap">مشتق من قراءات الأجهزة وقواعد المحرك</div></div><span class="right">${prov("sim", "بيانات محاكاة")}</span></div>
+  ${r.facilities.map(F => `<h2>${esc(F.facility.name)} <span class="mono">${esc(F.facility.code || "")}</span></h2>${F.sensors.map(s => { const hb = s.hours_by_status || {}, tot = s.hours_total || 0; const cid = mount("ach-" + esc(s.sensor), devChart, s.chart_hourly || []);
+    return `<div class="row"><span class="mono"><b>${esc(s.sensor)}</b></span>${tag(s.status_now)}</div>${s.reason_ar ? `<p class="mut mt8">${esc(s.reason_ar)}</p>` : ""}
+    <div class="kpis"><div><b>${vu(pct(s.removal_benzene_mean, 1))}</b><small>متوسط إزالة البنزين</small></div><div><b>${vu(pct(s.removal_benzene_min, 1))}</b><small>أدنى ساعة</small></div><div><b>${vu("≥ " + num(s.stack_voc_max_mg_m3, 1))}</b><small>أعلى قيمة للمدخنة mg/m³</small></div><div><b>${vu(num(tot))}</b><small>ساعات مقيّمة</small></div></div>
+    <table><thead><tr><th>الحالة</th><th class="n">ساعات</th><th class="n">النسبة</th></tr></thead><tbody>${Object.entries(hb).map(([k, v]) => `<tr><td>${NM[k] || k}</td><td class="n">${num(v)}</td><td class="n">${vu(pct(v / (tot || 1), 1))}</td></tr>`).join("")}</tbody></table>
+    ${(s.anomalies_now || []).length ? `<h3 class="mt12">حالات غير طبيعية نشطة</h3><ul>${s.anomalies_now.map(a => `<li>${esc(a.type_ar)} · ${vu(num(a.hours))} ساعة — ${esc(a.explain_ar)}</li>`).join("")}</ul>` : ""}
+    <div class="fig h-md mt12" id="${cid}"></div>`; }).join("") || `<p class="mut">لا توجد أجهزة.</p>`}
+    ${(F.open_cases || []).length ? `<p><b>بلاغات مفتوحة:</b> ${F.open_cases.map(c => `<span class="mono">${esc(c.code)}</span>`).join("، ")}</p>` : ""}`).join("")}</article>`;
+}
+function noticeDoc(n) {
+  if (!n.needed) return `<article class="doc">${empty(esc(n.note_ar || "لا يوجد ما يستدعي إشعارًا."))}</article>`;
+  return `<article class="doc"><span class="draft">مسودة — تحتاج اعتماد ETMA</span><div class="dh">${LOGO.replace(/#F3EFE6/g, "#0B2233")}<div><h1>مسودة إشعار تحذيري</h1><div class="cap">${esc(n.status_ar)}</div></div></div>
+  <table class="kv"><tbody><tr><td>إلى</td><td>${esc(n.facility.name)} (<span class="mono">${esc(n.facility.code || "")}</span>)</td></tr><tr><td>الجهاز</td><td class="mono">${esc(n.sensor || "")}</td></tr><tr><td>الدرجة</td><td>${tag(n.severity, {[n.severity]: n.severity_ar})}</td></tr><tr><td>المخالفة</td><td>${esc(n.violation_ar)}</td></tr></tbody></table>
+  <h2>الأدلة</h2><ul>${(n.evidence || []).map(e => `<li>${esc(e)}</li>`).join("")}</ul><h2>الإجراءات المطلوبة</h2><ol>${(n.required_actions || []).map(a => `<li>${esc(a.text_ar)}</li>`).join("")}</ol>
+  <h2>المهل</h2><ul>${(n.deadlines_ar || []).map(e => `<li>${esc(e)}</li>`).join("")}</ul><p class="mut">${esc(n.inspection_note_ar || "")}</p></article>`;
 }
 async function pageReports() {
-  const r = ME.user.role; const ops = ["admin", "etma", "auditor"].includes(r);
-  const fs = ops ? (await api("facilities")).filter(f => f.status === "active") : [ME.facility];
-  await shell("reports", "التقارير", `<div class="card noprint"><form id="rf" class="row">
-  ${ops ? `<label style="margin:0">المنشأة<select name="facility">${fs.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join("")}</select></label>` : ""}
-  <label style="margin:0">الشهر<input name="month" type="month" value="2026-01" style="width:auto"></label><button class="btn">عرض التقرير الشهري</button></form></div><div id="rep"></div>`);
-  $("#rf").onsubmit = async e => { e.preventDefault(); const f = form(e.target); const fid = f.facility || ME.facility.id;
-    const d = await api(`reports/monthly?facility=${fid}&month=${f.month}`);
-    $("#rep").innerHTML = `<div class="noprint" style="margin:12px 0"><button class="btn" onclick="window.print()">طباعة / حفظ PDF</button></div>
-    <div class="card"><div class="row">${LOGO.replace(/#F3EFE6/g, "#0E2A3B")}<h1 style="margin:0">التقرير الشهري — ${esc(d.month)}</h1></div>
-    <p class="sub">${esc(d.facility.name)} (${esc(d.facility.code)}) · ${esc(d.facility.regulator)}</p>
-    ${d.sensors.map(s => { const a = s.agg || {}; const n = a.n || 0; const share = k => n ? pct((a[k] || 0) / n, 1) : "—";
-      return `<h2>الجهاز ${esc(s.code)}</h2><div class="grid g4"><div class="card kpi"><div class="v">${num(n)}</div><div class="l">دورة قياس</div></div>
-      <div class="card kpi"><div class="v">${share("g")}</div><div class="l">أخضر</div></div><div class="card kpi"><div class="v">${share("r")}</div><div class="l">أحمر/طوارئ</div></div>
-      <div class="card kpi"><div class="v">${a.b0 ? pct(1 - a.b1 / a.b0, 1) : "—"}</div><div class="l">متوسط إزالة البنزين</div></div></div>
-      <table style="margin-top:10px"><tr><th>المؤشر</th><th>القيمة</th></tr><tr><td>متوسط البنزين (ppb)</td><td>قبل ${num(a.b0, 1)} · بعد ${num(a.b1, 1)}</td></tr>
-      <tr><td>متوسط التولوين (ppb)</td><td>قبل ${num(a.t0, 1)} · بعد ${num(a.t1, 1)}</td></tr><tr><td>دورات الحالات الأخرى</td><td>أصفر ${num(a.y)} · غير حاسم ${num(a.i)} · صيانة ${num(a.m)}</td></tr>
-      <tr><td>ساعات roll-up (أحمر)</td><td>${num((a.r || 0) / 12, 1)}</td></tr></table>
-      <h3 style="margin-top:10px">البلاغات</h3>${s.cases.length ? `<table><tr><th>البلاغ</th><th>المستوى</th><th>الحالة</th><th>فُتح</th><th>أُغلق</th></tr>${s.cases.map(c => `<tr><td class="mono">${esc(c.code)}</td><td>${LV[c.level]}</td><td>${CST[c.status]}</td><td>${dt(c.opened_ts)}</td><td>${dt(c.closed_ts)}</td></tr>`).join("")}</table>` : "<p class='sub'>ما فيه.</p>"}
-      <h3>تبديلات الكربون</h3>${s.maintenance.length ? `<table><tr><th>البداية</th><th>النهاية</th><th>الكمية</th></tr>${s.maintenance.map(m => `<tr><td>${dt(m.start_ts)}</td><td>${dt(m.end_ts)}</td><td>${num(m.carbon_lb)} رطل</td></tr>`).join("")}</table>` : "<p class='sub'>ما فيه.</p>"}`; }).join("")}
-    <p class="sub">بيانات محاكاة. التقرير يُرسل للمنشأة وETMA، وETMA تضمّنه في تقريرها الدوري للجهة الرقابية.</p></div>`; };
-  $("#rf").requestSubmit();
+  const ops = isOps();
+  await demoClock();
+  const fs = ops ? (await get("facilities")).filter(f => f.status === "active") : [await get(`facilities/${ME.facility.id}`)];
+  const cases = await get("cases").catch(() => []);
+  if (!REP.fac || !fs.find(f => f.id === +REP.fac)) REP.fac = fs[0] && fs[0].id;
+  if (!REP.month) REP.month = (CLOCK || new Date().toISOString()).slice(0, 7);
+  if (REP.type === "notice" && !can.notice()) REP.type = "monthly";
+  if (!REP.cs && cases.length) REP.cs = cases[0].id;
+  const types = [["monthly", "التقرير الشهري", "الدورات وتوزيع الحالات والإزالة والبلاغات وتبديلات الكربون"], ["report", "التقرير التحليلي", "7 أو 30 يومًا: ساعات كل حالة، الإزالة، أعلى قيمة للمدخنة، الرسم الساعي"],
+    ["incident", "تقرير حادثة", "لبلاغ محدد: الوصف والقراءات والإجراءات"], ...(can.notice() ? [["notice", "مسودة إشعار تحذيري", "الأدلة والإجراءات المطلوبة والمهل · مسودة — تحتاج اعتماد ETMA"]] : [])];
+  let audit = null; if (can.audit()) audit = await get("audit").catch(() => null);
+  const arch = audit ? audit.filter(a => a.action === "chat_pdf").map(a => { const kind = a.detail.split(" ")[0], args = {}; (a.detail.match(/'(\w+)':\s*'?([^,'}]+)'?/g) || []).forEach(p => { const m = p.match(/'(\w+)':\s*'?([^,'}]+)'?/); args[m[1]] = /^\d+$/.test(m[2].trim()) ? +m[2] : m[2].trim(); }); return {a, kind, args}; }) : null;
+  const facCode = id => { const f = fs.find(x => x.id === id); return f ? f.code : id != null ? "#" + id : "—"; };
+  const archive = panel("الأرشيف", arch ? (arch.length ? `<div class="tbl-wrap"><table><thead><tr><th>الوقت</th><th>النوع</th><th>المنشأة</th><th>بواسطة</th><th></th></tr></thead><tbody>${arch.map((x, i) => `<tr><td>${dv(x.a.ts)}</td><td>${RKIND[x.kind] || esc(x.kind)}${x.args.days ? ` · ${x.args.days} أيام` : ""}${x.args.month ? ` · ${vu(esc(x.args.month))}` : ""}${x.args.case ? ` · بلاغ #${x.args.case}` : ""}</td><td class="mono">${esc(facCode(x.args.facility))}</td><td class="mono" style="font-size:11.5px">${esc(x.a.email || "")}</td><td><button class="btn sm sec" data-arch="${i}" title="مُعاد توليده من البيانات الحالية">PDF</button></td></tr>`).join("")}</tbody></table></div>`
+      : empty("لا توجد تقارير مولّدة بعد.")) : empty("الأرشيف غير محفوظ بعد: الملفات تُولَّد عند الطلب ولا تُخزَّن. يظهر سجل التوليد للمدير والمدقق من سجل التدقيق."),
+    {pad: !(arch && arch.length), meta: "التقارير التي وُلّدت سابقًا", foot: arch ? "مأخوذ من سجل التدقيق (<code>chat_pdf</code>). الملفات لا تُحفظ حاليًا: إعادة التنزيل تولّد الملف من البيانات الحالية (مُعاد توليده من البيانات الحالية)." : ""});
+  const left = `<div class="stack noprint">${panel("تقرير جديد", `<form id="rf"><fieldset style="border:0;padding:0;margin:0"><legend class="lbl" style="margin-bottom:8px">نوع التقرير</legend><div class="radio-list">${types.map(([k, l, d]) => `<label><input type="radio" name="type" value="${k}" ${REP.type === k ? "checked" : ""}><span><b>${l}</b><small>${d}</small></span></label>`).join("")}</div></fieldset>
+    <label id="rf-fac-w">المنشأة<select name="facility">${fs.map(f => `<option value="${f.id}" ${+REP.fac === f.id ? "selected" : ""}>${esc(f.name.split(" — ")[0])} — ${esc(f.code || "")}</option>`).join("")}</select></label>
+    <label id="rf-month-w">الشهر<input name="month" type="month" value="${esc(REP.month)}"><span class="cap">الافتراضي = شهر ساعة العرض</span></label>
+    <div id="rf-days-w" style="margin-bottom:12px"><div class="lbl" style="margin-bottom:4px">الفترة</div>${segm("rf-days", [[7, "7 أيام"], [30, "30 يومًا"]], REP.days, "الفترة")}</div>
+    <label id="rf-case-w">البلاغ<select name="case">${cases.map(c => `<option value="${c.id}" ${+REP.cs === c.id ? "selected" : ""}>${esc(c.code)} — ${esc((c.fname || "").split(" — ")[0])} · ${CST[c.status]}</option>`).join("") || `<option value="">لا توجد بلاغات</option>`}</select></label>
+    <div class="row"><button class="btn">معاينة</button><button type="button" class="btn sec" id="rf-pdf">تنزيل PDF</button></div>
+    <button type="button" class="btn link mt8" id="rf-ask">اسأل المساعد عن هذا التقرير</button></form>`)}${archive}</div>`;
+  await shell("reports", "التقارير والتحليلات", `<div class="g84" style="grid-template-columns:minmax(0,4fr) minmax(0,8fr)">${left}<div id="rep" class="stack"></div></div>`);
+  const fm = $("#rf"), sync = () => { const t = fm.type.value; REP.type = t; $("#rf-fac-w").hidden = t === "incident"; $("#rf-month-w").hidden = t !== "monthly"; $("#rf-days-w").hidden = t !== "report"; $("#rf-case-w").hidden = t !== "incident"; };
+  const args = () => { const f = form(fm); REP.fac = +f.facility || REP.fac; REP.month = f.month || REP.month; REP.cs = +f.case || null;
+    return REP.type === "monthly" ? {facility: REP.fac, month: REP.month} : REP.type === "report" ? {facility: REP.fac, days: REP.days} : REP.type === "incident" ? {case: REP.cs} : {facility: REP.fac}; };
+  const preview = async () => {
+    const a = args(), el = $("#rep"); el.innerHTML = `<div class="loading">جاري تجهيز المعاينة…</div>`;
+    try {
+      let doc = "", title = "";
+      if (REP.type === "monthly") { const d = await api(`reports/monthly?facility=${a.facility}&month=${a.month}`); doc = monthlyDoc(d); title = `معاينة التقرير الشهري · ${esc(d.facility.code || "")} · ${esc(d.month)}`; }
+      else if (REP.type === "report") { const d = await api(`ai/report?facility=${a.facility}&days=${a.days}`); doc = analyticDoc(d); title = `معاينة التقرير التحليلي · ${a.days} ${a.days > 10 ? "يومًا" : "أيام"}`; }
+      else if (REP.type === "incident") { if (!a.case) { el.innerHTML = empty("اختر بلاغًا."); return; } const c = await api(`reports/incident/${a.case}`); doc = incidentDoc(c); title = `معاينة تقرير الحادثة · ${esc(c.code)}`; }
+      else { const n = await api(`ai/notice_draft?facility=${a.facility}`); doc = noticeDoc(n); title = "معاينة مسودة الإشعار التحذيري"; }
+      el.innerHTML = `<div class="row noprint"><b>${title}</b><span class="right row"><button class="btn sm sec" id="rp-print">طباعة</button><button class="btn sm" id="rp-pdf">تنزيل PDF</button></span></div>${doc}`;
+      $("#rp-print").onclick = () => window.print(); $("#rp-pdf").onclick = () => downloadPdf($("#rp-pdf"), REP.type, args());
+      drawCharts();
+    } catch (x) { el.innerHTML = `<div class="errbox">${esc(x.message)}</div>`; }
+  };
+  $$("input[name=type]", fm).forEach(r => r.onchange = () => { sync(); preview(); });
+  onSeg("rf-days", v => { REP.days = +v; $$("#rf-days button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); preview(); });
+  fm.onsubmit = e => { e.preventDefault(); preview(); };
+  $("#rf-pdf").onclick = () => downloadPdf($("#rf-pdf"), REP.type, args());
+  $("#rf-ask").onclick = () => { const fab = document.getElementById("mc-fab"); if (fab) fab.click(); };
+  $$("[data-arch]").forEach(b => b.onclick = () => { const x = arch[+b.dataset.arch]; downloadPdf(b, x.kind, x.args); });
+  sync(); preview();
 }
+
+/* ------------------------- governance (4.7) ------------------------- */
+const ACT = {login: "تسجيل دخول", register_facility: "طلب انضمام منشأة", edit_facility: "تعديل بيانات منشأة", approve_facility: "قبول منشأة", reject_facility: "رفض منشأة", add_sensor: "تسجيل جهاز مِسبار", rotate_key: "تجديد مفتاح جهاز",
+  add_user: "إضافة مستخدم", maintenance_start: "بدء تبديل الكربون", maintenance_end: "إنهاء تبديل الكربون", close_case: "إغلاق بلاغ", chat_pdf: "توليد ملف PDF"};
+const CHN = {sms: "رسالة نصية", email: "بريد", voice: "اتصال آلي", beacon: "إشارة ضوئية"};
+const GA = {u: {q: "", role: "", fac: ""}, a: {user: "", act: "", date: ""}, c: {ch: "", fac: "", q: ""}};
 async function pageGov(tab) {
   const tabs = GOV_TABS(); if (!tabs.length) return pageHome();
   if (!tabs.find(t => t[0] === tab)) tab = tabs[0][0];
-  return tab === "users" ? pageUsers() : tab === "audit" ? pageAudit() : pageOutbox();
+  const NOTE = {users: "المدير", audit: "المدير والمدقق", comms: "المدير وETMA"};
+  const tabsH = tabs.map(([k, l]) => `<a class="tab ${k === tab ? "on" : ""}" ${k === tab ? 'aria-current="page"' : ""} href="#governance/${k}">${l} <span class="cap">· ${NOTE[k]}</span></a>`).join("");
+  const body = tab === "users" ? await govUsers() : tab === "audit" ? await govAudit() : await govComms();
+  await shell("governance", "إدارة النظام والحوكمة", body.html, {tabs: tabsH, sim: false});
+  body.wire && body.wire();
 }
-async function pageOutbox() {
-  const o = await api("outbox"); const CH = {sms: "رسالة نصية", email: "بريد", voice: "اتصال آلي", beacon: "إشارة ضوئية"};
-  await shell("governance", "الرسائل المرسلة", `<p class="sub">في النسخة التجريبية القنوات محاكاة: الرسائل تنسجل هنا بدل ما تنرسل فعليًا. في التشغيل الحقيقي تتربط بمزود رسائل وبريد.</p>
-  <div class="card scroll"><table><tr><th>الوقت</th><th>القناة</th><th>إلى</th><th>النص</th></tr>${o.map(x => `<tr><td>${dt(x.ts)}</td><td>${CH[x.channel] || esc(x.channel)}</td><td class="mono">${esc(x.recipient)}</td><td>${esc(x.text)}</td></tr>`).join("")}</table></div>`);
+async function govUsers() {
+  const [us, fs] = await Promise.all([get("users"), get("facilities").catch(() => [])]);
+  const fname = id => { const f = fs.find(x => x.id === id); return f ? `${esc(f.name.split(" — ")[0])} <span class="mono">${esc(f.code || "")}</span>` : id ? "#" + id : "—"; };
+  const M = [["عرض كل المنشآت والبلاغات", "y", "y", "y", "o", "o"], ["قبول/رفض طلبات الانضمام", "y", "y", "x", "x", "x"], ["تعديل بيانات المنشأة وجهات الاتصال والوحدات والمستخدمين", "y", "x", "x", "o", "x"],
+    ["تسجيل جهاز مِسبار وتجديد مفتاحه", "y", "y", "x", "x", "x"], ["بدء/إنهاء تبديل الكربون", "y", "x", "x", "o", "o"], ["تأكيد البلاغ وتسجيل الإجراء", "y", "x", "x", "o", "o"], ["إغلاق البلاغ", "y", "y", "x", "x", "x"],
+    ["إضافة ملاحظة على البلاغ", "y", "y", "y", "o", "o"], ["مسودة الإشعار التحذيري", "y", "y", "x", "x", "x"], ["سجل التواصل", "y", "y", "x", "x", "x"], ["سجل التدقيق", "y", "x", "y", "x", "x"],
+    ["قائمة المستخدمين", "y", "x", "x", "o", "x"], ["ساعة العرض (تشغيل وتقديم)", "y", "y", "x", "x", "x"], ["محاكاة عطل التحويل", "y", "x", "x", "x", "x"]];
+  const cell = v => v === "y" ? `<td class="y" aria-label="مسموح">✓</td>` : v === "o" ? `<td class="o">منشأته</td>` : `<td class="x" aria-label="غير مسموح">—</td>`;
+  const html = `<div class="stack">${panel("المستخدمون", `<div class="filters"><input type="search" id="gu-q" placeholder="بحث بالاسم أو البريد" aria-label="بحث" value="${esc(GA.u.q)}"><select id="gu-role" aria-label="الدور"><option value="">كل الأدوار</option>${Object.entries(ROLE).map(([k, v]) => `<option value="${k}" ${GA.u.role === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+    <select id="gu-fac" aria-label="المنشأة"><option value="">كل المنشآت</option>${fs.map(f => `<option value="${f.id}" ${String(GA.u.fac) === String(f.id) ? "selected" : ""}>${esc(f.name.split(" — ")[0])}</option>`).join("")}</select></div><div id="gu-list" class="mt12"></div>`,
+    {foot: "المصدر: <code>/api/users</code> · إضافة مستخدمي المنشأة من «ملف المنشأة» (مدير المنشأة والمدير) · تعديل الدور أو إيقاف الحساب غير متاح في الخادم الحالي"})}
+    ${panel("ماذا يستطيع كل دور", `<div class="tbl-wrap"><table class="matrix"><thead><tr><th>الصلاحية</th><th>مدير النظام</th><th>منسق ETMA</th><th>مدقق</th><th>مدير المنشأة</th><th>مهندس البيئة</th></tr></thead><tbody>${M.map(r => `<tr><td>${r[0]}</td>${r.slice(1).map(cell).join("")}</tr>`).join("")}</tbody></table></div>`,
+      {pad: false, meta: "للقراءة · لا يُعدَّل من هنا", act: prov("rule", "من قواعد الخادم الحالية"), foot: "«منشأته» = على منشأة المستخدم فقط · منشأة قيد المراجعة ترى حالة طلبها فقط"})}</div>`;
+  const wire = () => { const draw = () => { const q = GA.u.q.toLowerCase(), L = us.filter(u => (!GA.u.role || u.role === GA.u.role) && (!GA.u.fac || String(u.facility_id) === String(GA.u.fac)) && (!q || (u.name + " " + u.email).toLowerCase().includes(q)));
+      $("#gu-list").innerHTML = L.length ? `<div class="tbl-wrap"><table class="cards"><thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>المنشأة</th><th>الجوال</th><th>الحالة</th><th>أُنشئ</th></tr></thead><tbody>${L.map(u => `<tr><td data-l="الاسم"><b>${esc(u.name)}</b></td><td data-l="البريد" class="mono">${esc(u.email)}</td><td data-l="الدور"><span class="role-tag">${ROLE[u.role] || esc(u.role)}</span></td><td data-l="المنشأة">${fname(u.facility_id)}</td><td data-l="الجوال" class="mono">${esc(u.phone || "—")}</td><td data-l="الحالة">${u.active ? tag("active", {active: "نشط"}) : tag("none", {none: "موقوف"})}</td><td data-l="أُنشئ">${vu(dt(u.created_at).slice(0, 10))}</td></tr>`).join("")}</tbody></table></div>` : empty("لا يوجد مستخدمون يطابقون التصفية."); };
+    let t; $("#gu-q").oninput = e => { clearTimeout(t); t = setTimeout(() => { GA.u.q = e.target.value; draw(); }, 150); }; $("#gu-role").onchange = e => { GA.u.role = e.target.value; draw(); }; $("#gu-fac").onchange = e => { GA.u.fac = e.target.value; draw(); }; draw(); };
+  return {html, wire};
 }
-async function pageAudit() {
-  const a = await api("audit");
-  await shell("governance", "سجل التدقيق", `<div class="card scroll"><table><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr>${a.map(x => `<tr><td>${dt(x.ts)}</td><td class="mono">${esc(x.email || "")}</td><td>${esc(x.action)}</td><td>${esc(x.detail)}</td></tr>`).join("")}</table></div>`);
+async function govAudit() {
+  const [a, us, fs] = await Promise.all([get("audit"), can.users() ? get("users").catch(() => []) : Promise.resolve([]), get("facilities").catch(() => [])]);
+  const uname = id => (us.find(u => u.id === id) || {}).name;
+  const obj = x => { const d = x.detail || ""; const m = d.match(/\b(F-\d{4}|MSB-\d+|C-\d+)\b/); if (m) return m[1]; if (/^\d+$/.test(d)) { const f = fs.find(y => y.id === +d); return f && f.code ? f.code : "#" + d; }
+    if (x.action === "chat_pdf") { const fm = d.match(/'facility':\s*(\d+)/), cm = d.match(/'case':\s*(\d+)/); if (fm) { const f = fs.find(y => y.id === +fm[1]); return f ? f.code : "#" + fm[1]; } if (cm) return "بلاغ #" + cm[1]; }
+    if (/@/.test(d)) return d; return "—"; };
+  const plain = x => { const d = x.detail || ""; if (x.action === "chat_pdf") { const k = d.split(" ")[0], dm = d.match(/'days':\s*(\d+)/), mm = d.match(/'month':\s*'([^']+)'/); return `توليد PDF من المساعد أو التقارير: ${RKIND[k] || k}${dm ? ` · ${dm[1]} أيام` : ""}${mm ? ` · ${mm[1]}` : ""}`; }
+    if (x.action === "add_user") return `إضافة المستخدم ${d}`; if (x.action === "rotate_key") return `مفتاح جديد للجهاز ${d}`; if (x.action === "add_sensor") return `تسجيل الجهاز ${d}`; if (x.action === "close_case") return `إغلاق البلاغ ${d}`;
+    if (x.action === "maintenance_start" || x.action === "maintenance_end") return `${ACT[x.action]} · ${d}`; if (x.action === "approve_facility") return `قبول المنشأة ورقمها ${d}`; if (["register_facility", "reject_facility", "edit_facility"].includes(x.action)) return `${ACT[x.action]} (طلب #${d})`; return d || "—"; };
+  const emails = [...new Set(a.map(x => x.email).filter(Boolean))], acts = [...new Set(a.map(x => x.action))];
+  const html = `<div class="stack">${panel("سجل التدقيق", `<div class="filters"><select id="ga-user" aria-label="المستخدم"><option value="">كل المستخدمين</option>${emails.map(e => `<option ${GA.a.user === e ? "selected" : ""}>${esc(e)}</option>`).join("")}</select>
+    <select id="ga-act" aria-label="العملية"><option value="">كل العمليات</option>${acts.map(k => `<option value="${esc(k)}" ${GA.a.act === k ? "selected" : ""}>${ACT[k] || esc(k)}</option>`).join("")}</select><input type="date" id="ga-date" aria-label="التاريخ" value="${esc(GA.a.date)}"><button class="btn sm sec right" id="ga-csv">تصدير CSV</button></div>
+    <div id="ga-sum" class="mt12"></div><div id="ga-list" class="mt12"></div>`, {foot: "الخادم يرجع آخر 200 عملية؛ الصفحات الأطول تحتاج دعم الترقيم في الخادم"})}</div>`;
+  const wire = () => { let L = [];
+    const draw = () => { L = a.filter(x => (!GA.a.user || x.email === GA.a.user) && (!GA.a.act || x.action === GA.a.act) && (!GA.a.date || String(x.ts).startsWith(GA.a.date)));
+      const c = k => L.filter(x => x.action === k).length;
+      $("#ga-sum").innerHTML = `<div class="strip"><div class="it"><span class="l">عمليات في الفترة</span><span class="v">${L.length}</span></div><div class="it"><span class="l">تسجيل دخول</span><span class="v">${c("login")}</span></div><div class="it"><span class="l">ملفات PDF</span><span class="v">${c("chat_pdf")}</span></div><div class="it"><span class="l">قبول منشآت</span><span class="v">${c("approve_facility")}</span></div></div>`;
+      $("#ga-list").innerHTML = L.length ? `<div class="tbl-wrap"><table class="cards"><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>الكائن</th><th>التفاصيل</th><th>الرمز</th></tr></thead><tbody>${L.map(x => `<tr><td data-l="الوقت">${dv(x.ts)}</td><td data-l="المستخدم">${uname(x.user_id) ? `<b>${esc(uname(x.user_id))}</b><div class="mono cap">${esc(x.email || "")}</div>` : `<span class="mono">${esc(x.email || "—")}</span>`}</td>
+        <td data-l="العملية">${ACT[x.action] || esc(x.action)}</td><td data-l="الكائن" class="mono">${esc(obj(x))}</td><td data-l="التفاصيل" style="font-size:12.5px">${esc(plain(x))}</td><td data-l="الرمز"><code>${esc(x.action)}</code></td></tr>`).join("")}</tbody></table></div><div class="tbl-note">يعرض ${L.length} من ${a.length} · الأحدث أولًا</div>` : empty("لا توجد عمليات تطابق التصفية."); };
+    $("#ga-user").onchange = e => { GA.a.user = e.target.value; draw(); }; $("#ga-act").onchange = e => { GA.a.act = e.target.value; draw(); }; $("#ga-date").onchange = e => { GA.a.date = e.target.value; draw(); };
+    $("#ga-csv").onclick = () => { const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const csv = "﻿" + [["time", "user", "email", "action", "action_ar", "object", "detail"].join(","), ...L.map(x => [x.ts, uname(x.user_id) || "", x.email || "", x.action, ACT[x.action] || x.action, obj(x), x.detail || ""].map(q).join(","))].join("\r\n");
+      const url = URL.createObjectURL(new Blob([csv], {type: "text/csv;charset=utf-8"})), l = document.createElement("a"); l.href = url; l.download = "misbar-audit.csv"; document.body.appendChild(l); l.click(); setTimeout(() => { URL.revokeObjectURL(url); l.remove(); }, 1000); };
+    draw(); };
+  return {html, wire};
 }
-async function pageUsers() {
-  const us = await api("users");
-  await shell("governance", "المستخدمين", `<div class="card scroll"><table><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>المنشأة</th><th>أُنشئ</th></tr>${us.map(x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.email)}</td><td>${ROLE[x.role]}</td><td>${esc(x.facility_id || "—")}</td><td>${dt(x.created_at)}</td></tr>`).join("")}</table></div>`);
+async function govComms() {
+  const [o, fs] = await Promise.all([get("outbox"), get("facilities").catch(() => [])]);
+  const det = await Promise.all(fs.map(f => get(`facilities/${f.id}`).catch(() => null)));
+  const contacts = []; det.filter(Boolean).forEach(f => f.contacts.forEach(c => contacts.push({...c, fcode: f.code})));
+  const who = r => contacts.find(c => (c.phone && c.phone === r) || (c.email && c.email.toLowerCase() === String(r).toLowerCase()));
+  const codeOf = t => (String(t).match(/\b(F-\d{4})\b/) || [])[1] || "";
+  const codes = [...new Set(o.map(x => codeOf(x.text)).filter(Boolean))];
+  const html = `<div class="stack"><div class="verdict vc-inconclusive"><span class="prov sim">القنوات محاكاة</span><div class="vt"><span class="big">الرسائل تُسجَّل هنا ولا تُرسَل فعليًا.</span><span class="why">في التشغيل الحقيقي تُربط بمزود رسائل وبريد.</span></div></div>
+    ${panel("سجل التواصل", `<div class="filters"><div class="chips" id="gc-ch" role="group" aria-label="القناة">${[["", "الكل", o.length], ...Object.entries(CHN).map(([k, v]) => [k, v, o.filter(x => x.channel === k).length])].map(([k, l, n]) => `<button type="button" class="chipbtn" data-v="${k}" aria-pressed="${GA.c.ch === k}">${l} <span class="cnt">${n}</span></button>`).join("")}</div>
+    <select id="gc-fac" aria-label="المنشأة"><option value="">كل المنشآت</option>${codes.map(c => `<option ${GA.c.fac === c ? "selected" : ""}>${c}</option>`).join("")}</select><input type="search" id="gc-q" placeholder="بحث في النص أو المستلم" aria-label="بحث" value="${esc(GA.c.q)}"></div><div id="gc-list" class="mt12"></div>`,
+      {foot: "المصدر: <code>/api/outbox</code> (آخر 100) · اسم المستلم من جهات اتصال المنشأة · المنشأة من رقمها داخل نص الرسالة · ربط الرسالة بالبلاغ غير متاح في الخادم الحالي"})}</div>`;
+  const wire = () => { const draw = () => { const q = GA.c.q.toLowerCase(), L = o.filter(x => (!GA.c.ch || x.channel === GA.c.ch) && (!GA.c.fac || codeOf(x.text) === GA.c.fac) && (!q || (x.text + " " + x.recipient).toLowerCase().includes(q)));
+      $("#gc-list").innerHTML = L.length ? `<div class="tbl-wrap"><table class="cards"><thead><tr><th>الوقت</th><th>القناة</th><th>المستلم</th><th>المنشأة</th><th>البلاغ</th><th>الرسالة</th></tr></thead><tbody>${L.map(x => { const c = who(x.recipient);
+        return `<tr><td data-l="الوقت">${dv(x.ts)}</td><td data-l="القناة">${CHN[x.channel] || esc(x.channel)}</td><td data-l="المستلم">${c ? `<b>${esc(c.name)}</b><div class="cap">${esc(c.role || "")}${c.on_call ? " · مناوب" : ""} · <span class="mono">${esc(x.recipient)}</span></div>` : `<span class="mono">${esc(x.recipient)}</span>`}</td>
+        <td data-l="المنشأة" class="mono">${esc(codeOf(x.text) || "—")}</td><td data-l="البلاغ" class="cap">غير مربوط</td><td data-l="الرسالة" style="min-width:260px"><details><summary style="cursor:pointer;font-size:12.5px">${esc(String(x.text).slice(0, 90))}${String(x.text).length > 90 ? "…" : ""}</summary><p style="font-size:12.5px;margin-top:6px">${esc(x.text)}</p></details></td></tr>`; }).join("")}</tbody></table></div><div class="tbl-note">يعرض ${L.length} من ${o.length} · الخادم يرجع آخر 100 رسالة</div>` : empty("لا توجد رسائل تطابق التصفية."); };
+    $$("#gc-ch button").forEach(b => b.onclick = () => { GA.c.ch = b.dataset.v; $$("#gc-ch button").forEach(x => x.setAttribute("aria-pressed", x === b)); draw(); });
+    $("#gc-fac").onchange = e => { GA.c.fac = e.target.value; draw(); }; let t; $("#gc-q").oninput = e => { clearTimeout(t); t = setTimeout(() => { GA.c.q = e.target.value; draw(); }, 150); }; draw(); };
+  return {html, wire};
 }
 
 /* ------------------------- router ------------------------- */
