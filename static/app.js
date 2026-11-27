@@ -550,79 +550,265 @@ function wireApprovals(root = document) {
     $("#rf").onsubmit = async e => { e.preventDefault(); try { await api(`facilities/${b.dataset.rej}/reject`, {body: form(e.target)}); closeModal(); route(); } catch (x) { toast(x.message); } }; });
 }
 /* ------------------------- EPA station (real data) + AI ------------------------- */
-function stationChart(el, series, thr) {
+/* Station chart: benzene (solid), toluene (muted), spike threshold (dashed red), station-hour line, 6 h forecast (dashed indigo + 80% range + ◆),
+   later validation (hollow ring, clipped with an arrow when above the axis), hatched gaps, wind lane (arrows every 3 h, speed bars). */
+function stChart(el, d, opt = {}) {
   const draw = () => {
-    const W = el.clientWidth, H = el.clientHeight; if (!W || !series.length) return;
-    const p = {l: 40, r: 10, t: 10, b: 24}, n = series.length;
-    const ymax = Math.max(thr * 1.4, ...series.map(s => s.benzene || 0)) * 1.1;
-    const X = i => p.l + i / Math.max(1, n - 1) * (W - p.l - p.r), Y = v => H - p.b - v / ymax * (H - p.t - p.b);
-    let path = "", pen = false; series.forEach((s, i) => { if (s.benzene == null) { pen = false; return; } path += (pen ? "L" : "M") + X(i).toFixed(1) + "," + Y(s.benzene).toFixed(1); pen = true; });
-    let tpath = "", tp = false; series.forEach((s, i) => { if (s.toluene == null) { tp = false; return; } tpath += (tp ? "L" : "M") + X(i).toFixed(1) + "," + Y(Math.min(s.toluene, ymax)).toFixed(1); tp = true; });
-    let ticks = ""; [0, .5, 1].forEach(f => { const v = ymax * f; ticks += `<line x1="${p.l}" x2="${W - p.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E2DACB"/><text x="${p.l - 6}" y="${Y(v) + 4}" font-size="11" fill="#5d6b74" text-anchor="end">${v.toFixed(1)}</text>`; });
-    let xt = ""; for (let i = 0; i < n; i += Math.max(1, Math.round(n / 6))) xt += `<text x="${X(i)}" y="${H - 6}" font-size="11" fill="#5d6b74" text-anchor="middle">${esc(series[i].t.slice(5, 13).replace("T", " "))}</text>`;
-    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="direction:ltr">${ticks}${xt}<line x1="${p.l}" x2="${W - p.r}" y1="${Y(thr)}" y2="${Y(thr)}" stroke="#B23A2F" stroke-dasharray="5 4"/>
-    <path d="${tpath}" fill="none" stroke="#9fb3bb" stroke-width="1.4"/><path d="${path}" fill="none" stroke="#2A7369" stroke-width="2.4"/></svg>`;
+    const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
+    const S = d.series || [], f = d.forecast || {}, thr = d.spike_threshold_ppb, fc = f.forecast_6h_ppb, truth = d.truth_next_6h_max_ppb;
+    if (!S.length) { el.innerHTML = `<div class="empty">لا توجد قراءات.</div>`; return; }
+    const p = {l: 44, r: 16, t: 14}, windH = 46, axisH = 18, ch = H - p.t - axisH - windH - 10;
+    const T0 = tms(S[0].t), TS = tms(d.station_time), TN = TS + 6 * 3600000;
+    const X = t => p.l + (t - T0) / Math.max(1, TN - T0) * (W - p.l - p.r), hw = (W - p.l - p.r) / Math.max(1, (TN - T0) / 3600000);
+    const vals = S.map(s => s.benzene).filter(v => v != null);
+    const ymax = niceMax(Math.max(thr * 1.4, ...vals, fc ? fc.range_80pct[1] : 0) * 1.08);
+    const Y = v => p.t + ch - Math.min(v, ymax) / ymax * ch;
+    let s = `<defs><pattern id="hx-${el.id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#C5CAC4" stroke-width="2"/></pattern></defs>`;
+    [0, .25, .5, .75, 1].forEach(k => { const v = ymax * k; s += `<line x1="${p.l}" x2="${W - p.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${k ? "#E6E8E4" : "#C5CAC4"}"/><text x="${p.l - 6}" y="${Y(v) + 4}" font-size="10.5" fill="#5F6B74" text-anchor="end">${fmtTick(v)}</text>`; });
+    s += `<rect x="${X(TS)}" y="${p.t}" width="${X(TN) - X(TS)}" height="${ch}" fill="#F1F1FA"/><text x="${(X(TS) + X(TN)) / 2}" y="${p.t + 12}" font-size="10.5" fill="#4B4FA3" text-anchor="middle" direction="rtl">◇ توقع</text>`;
+    // gaps: runs of missing benzene
+    for (let i = 0; i < S.length; i++) if (S[i].benzene == null) { let j = i; while (j + 1 < S.length && S[j + 1].benzene == null) j++;
+      const a = X(tms(S[i].t)) - hw / 2, b = X(tms(S[j].t)) + hw / 2; s += `<rect x="${Math.max(p.l, a)}" y="${p.t}" width="${Math.min(X(TS), b) - Math.max(p.l, a)}" height="${ch}" fill="url(#hx-${el.id})"/>`; i = j; }
+    const path = k => { let d2 = "", pen = false; S.forEach(r => { const v = r[k]; if (v == null) { pen = false; return; } d2 += (pen ? "L" : "M") + X(tms(r.t)).toFixed(1) + "," + Y(v).toFixed(1); pen = true; }); return d2; };
+    s += `<line x1="${p.l}" x2="${W - p.r}" y1="${Y(thr)}" y2="${Y(thr)}" stroke="#B23A2F" stroke-width="1.4" stroke-dasharray="6 4"/><text x="${p.l + 4}" y="${Y(thr) - 5}" font-size="10.5" font-weight="600" fill="#B23A2F" direction="rtl" text-anchor="end">حد الارتفاع ${num(thr, 2)}</text>`;
+    s += `<path d="${path("toluene")}" fill="none" stroke="#A3AB86" stroke-width="1.4"/><path d="${path("benzene")}" fill="none" stroke="#0E6B7A" stroke-width="2.4"/>`;
+    const last = S[S.length - 1], x0 = X(TS), x6 = X(TN);
+    if (fc) { const y0 = last.benzene != null ? Y(last.benzene) : Y(fc.value);
+      s += `<polygon points="${x0},${y0} ${x6},${Y(fc.range_80pct[1])} ${x6},${Y(fc.range_80pct[0])}" fill="#4B4FA3" fill-opacity=".14"/>
+      <line x1="${x0}" y1="${y0}" x2="${x6}" y2="${Y(fc.value)}" stroke="#4B4FA3" stroke-width="2" stroke-dasharray="5 4"/>
+      <rect x="${x6 - 5}" y="${Y(fc.value) - 5}" width="10" height="10" fill="#4B4FA3" transform="rotate(45 ${x6} ${Y(fc.value)})"/>`; }
+    if (opt.truth && truth != null) { const xr = x6 - 14;
+      if (truth > ymax) s += `<circle cx="${xr}" cy="${p.t + 7}" r="6" fill="#fff" stroke="#13222D" stroke-width="2"/><path d="M${xr - 4} ${p.t + 22} L${xr} ${p.t + 16} L${xr + 4} ${p.t + 22}" fill="none" stroke="#13222D" stroke-width="1.6"/><text x="${xr - 10}" y="${p.t + 11}" font-size="10.5" font-weight="600" fill="#13222D" text-anchor="end">${num(truth, 2)} ↑</text>`;
+      else s += `<circle cx="${xr}" cy="${Y(truth)}" r="6" fill="#fff" stroke="#13222D" stroke-width="2"/><text x="${xr - 10}" y="${Y(truth) + 4}" font-size="10.5" font-weight="600" fill="#13222D" text-anchor="end">${num(truth, 2)}</text>`; }
+    s += `<line x1="${x0}" x2="${x0}" y1="${p.t - 6}" y2="${p.t + ch + windH + axisH}" stroke="#13222D" stroke-width="1.5"/>`;
+    // x labels
+    for (let k = 0; k <= 6; k++) { const t = T0 + k * (TS - T0) / 6; const lab = new Date(t).toISOString().slice(5, 16).replace("T", " ");
+      s += `<text x="${X(t)}" y="${p.t + ch + 14}" font-size="10.5" fill="#5F6B74" text-anchor="${k === 0 ? "start" : "middle"}">${lab}</text>`; }
+    s += `<text x="${x6}" y="${p.t + ch + 14}" font-size="10.5" fill="#4B4FA3" text-anchor="end">+6h</text>`;
+    // wind lane
+    const wy = p.t + ch + axisH + 6, ws = S.map(r => r.wind_speed).filter(v => v != null), wmax = Math.max(1, ...ws);
+    s += `<line x1="${p.l}" x2="${X(TS)}" y1="${wy + windH - 8}" y2="${wy + windH - 8}" stroke="#E6E8E4"/><text x="${p.l - 6}" y="${wy + 14}" font-size="10" fill="#5F6B74" text-anchor="end">m/s</text>`;
+    S.forEach((r, i) => { const x = X(tms(r.t)); if (r.wind_speed != null) { const h = r.wind_speed / wmax * 16; s += `<rect x="${x - hw * .3}" y="${wy + windH - 8 - h}" width="${Math.max(1, hw * .6)}" height="${h}" fill="#C5CAC4"/>`; }
+      if (i % 3 === 0 && r.wind_dir != null) s += `<g transform="translate(${x},${wy + 10}) rotate(${(r.wind_dir + 180) % 360})"><path d="M0 -7 L0 7 M-3.5 3 L0 7 L3.5 3" fill="none" stroke="#46545E" stroke-width="1.5"/></g>`; });
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="direction:ltr" role="img" aria-label="البنزين في المحطة آخر 72 ساعة مع توقع 6 ساعات وحد الارتفاع وشريط الرياح">${s}</svg>`;
   };
-  draw(); new ResizeObserver(draw).observe(el);
+  observe(el, draw);
 }
 let STATION_AT = null;   // hour picked on the slider (null = follow the demo clock)
 const H0 = Date.UTC(2025, 0, 1);
 const hIdx = iso => Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10), +iso.slice(11, 13)) - H0) / 3600000);
 const hIso = i => new Date(H0 + i * 3600000).toISOString().slice(0, 13) + ":00:00";
-async function pageStation() {
+const SECS = ["N-NE", "NE-E", "E-SE", "SE-S", "S-SW", "SW-W", "W-NW", "NW-N"];
+const secOf = deg => deg == null ? null : SECS[Math.floor(((deg % 360) + 360) % 360 / 45)];
+const ATYPE = {spike: "قفزة مفاجئة", drift: "ارتفاع تدريجي", stuck: "قراءة متجمدة", zero_run: "أصفار متتالية", ratio: "نسبة بنزين/تولوين غير معتادة", missing: "بيانات ناقصة", pattern: "نمط غير معتاد"};
+const AHINT = {spike: "البنزين أعلى بكثير من المعتاد لنفس الساعة", drift: "صعود بطيء على مدى أيام", ratio: "بصمة مختلفة: مصدر آخر أو مشكلة في قناة التولوين", pattern: "مجموعة القراءات غير مألوفة مقارنة بالسجل",
+  missing: "3 ساعات أو أكثر بلا قراءات", stuck: "نفس القيمة تتكرر 3 ساعات أو أكثر", zero_run: "6 ساعات أو أكثر من الصفر بالضبط"};
+const AGROUP = {pol: ["spike", "drift", "ratio", "pattern"], dq: ["missing", "stuck", "zero_run"]};
+const HZ = {"3h": "3 ساعات", "6h": "6 ساعات", "12h": "12 ساعة"};
+const WIF = {sector: null, calm: false};
+const sevColor = s => s === "high" ? "#B23A2F" : s === "medium" ? "#D9A400" : "#8C969D";
+async function pageStation(tab = "monitor") {
+  if (tab === "sim" && !can.demo()) tab = "monitor";
+  if (!["monitor", "anomalies", "model", "sim"].includes(tab)) tab = "monitor";
   const q = STATION_AT ? `?at=${STATION_AT}` : "";
-  const d = await api("ai/station" + q), mc = await api("ai/model_card").catch(() => ({}));
-  const f = d.forecast || {}, R = f.risk || {}, fm = (mc.forecast_metrics || {}), am = (mc.anomaly_metrics || {}), rp = mc.replay_2025;
+  const [d, mc] = await Promise.all([get("ai/station" + q), get("ai/model_card").catch(() => ({}))]);
+  const tabs = [["monitor", "المراقبة"], ["anomalies", "الحالات غير الطبيعية"], ["model", "أداء النموذج والتحقق"], ...(can.demo() ? [["sim", "محاكاة التشغيل"]] : [])]
+    .map(([k, l]) => `<a class="tab ${k === tab ? "on" : ""}" ${k === tab ? 'aria-current="page"' : ""} href="#station${k === "monitor" ? "" : "/" + k}">${l}${k === "anomalies" ? ` <span class="cnt">${d.anomalies_7d.length}</span>` : ""}${k === "sim" ? ` <span class="note">(المدير وETMA)</span>` : ""}</a>`).join("");
+  const body = tab === "anomalies" ? stAnomalies(d, mc) : tab === "model" ? stModel(mc) : tab === "sim" ? await stSim(d) : stMonitor(d);
+  await shell("station", "محطة الرصد", body, {tabs, sim: tab === "sim"});
+  if (tab === "monitor") wireMonitor(d);
+  if (tab === "sim") wireSim();
+  drawCharts();
+  autoRefresh();
+}
+function stMonitor(d) {
+  const f = d.forecast || {}, R = f.risk || {}, S = d.series || [], last = S[S.length - 1] || {};
   const stTxt = {quiet: f.warning ? "إنذار مبكر: الذكاء الاصطناعي يتوقع ارتفاع البنزين" : "هادئ: ما فيه ارتفاع متوقع", spike_now: "البنزين مرتفع الحين", recent_spike: "صار ارتفاع خلال آخر 6 ساعات", no_data: "ما فيه قراءة هالساعة"}[f.state];
   const lvl = f.state === "spike_now" ? "red" : f.warning ? "yellow" : f.state === "no_data" ? "inconclusive" : "green";
-  const ne = fm.new_episode_warning || {};
-  const secs = ["N-NE", "NE-E", "E-SE", "SE-S", "S-SW", "SW-W", "W-NW", "NW-N"];
-  await shell("station", "محطة الرصد: الذكاء الاصطناعي على بيانات حقيقية", `<p class="sub">${esc(d.note_ar)}<br>المحطة: ${esc(d.site.name)} · EPA ${esc(d.site.id)} · ساعة المحطة ${dt(d.station_time)}</p>
-  <div class="card tbar noprint"><div class="row" style="justify-content:space-between"><b>الوقت الحالي</b>
-  <span class="tval" id="tslv">${dt(d.station_time)}</span></div>
-  <input type="range" id="tsl" min="${hIdx(d.range.start)}" max="${hIdx(d.range.end)}" step="1" value="${hIdx(d.station_time)}" aria-label="الوقت الحالي">
-  <div class="row" style="justify-content:space-between;direction:ltr"><small class="sub">${dt(d.range.start).slice(0, 10)}</small>
-  <span class="row"><button class="btn sm sec" id="tdayb">◀ يوم</button><button class="btn sm sec" id="thb">◀ ساعة</button><button class="btn sm sec" id="thf">ساعة ▶</button><button class="btn sm sec" id="tdayf">يوم ▶</button>
-  ${STATION_AT ? `<button class="btn sm" id="tnow">رجوع لساعة العرض</button>` : `<small class="sub">متزامن مع ساعة العرض</small>`}</span>
-  <small class="sub">${dt(d.range.end).slice(0, 10)}</small></div></div>
-  <div class="verdict v-${lvl}">${badge(lvl, {green: "هادئ", yellow: "إنذار مبكر", red: "ارتفاع", inconclusive: "لا بيانات"})}<span class="big">${stTxt}</span></div>
-  <div class="grid gmain"><div class="card"><div class="legend"><span style="--c:#2A7369">بنزين (ppb)</span><span style="--c:#9fb3bb">تولوين</span><span style="--c:#B23A2F">حد الارتفاع ${num(d.spike_threshold_ppb, 2)} ppb (أعلى 5% في 2024)</span></div>
-  <div class="fig" id="stch"></div><p class="sub" style="font-size:13px">آخر 72 ساعة. قراءة كل ساعة بجهاز autoGC.</p></div>
-  <div class="grid" style="align-content:start"><div class="card" style="border:2px solid var(--org)"><h3>توقع الذكاء الاصطناعي</h3>
-  ${f.state === "quiet" ? ["3h", "6h", "12h"].map(k => `<div style="margin-bottom:8px"><div class="row" style="justify-content:space-between"><span>ارتفاع جديد خلال ${k.replace("h", " ساعات")}</span><b>${pct(R[k].probability)}</b></div>
-  <div class="meter" style="position:relative"><i style="width:${Math.min(100, R[k].probability * 100)}%;${R[k].alarm ? "background:#B23A2F" : ""}"></i></div><small class="sub">حد الإنذار ${pct(R[k].alarm_threshold, 1)} (مضبوط على 2024 بإنذار كاذب 5%)</small></div>`).join("") : `<p class="sub">التوقع للارتفاع الجديد يشتغل لما البنزين هادئ.</p>`}
-  ${f.forecast_6h_ppb ? `<div class="kpi" style="margin-top:8px"><div class="v">${num(f.forecast_6h_ppb.value, 2)} ppb</div><div class="l">البنزين المتوقع بعد 6 ساعات (المدى 80%: ${num(f.forecast_6h_ppb.range_80pct[0], 2)}–${num(f.forecast_6h_ppb.range_80pct[1], 2)})</div></div>` : ""}
-  ${d.truth_next_6h_max_ppb != null ? `<p class="sub" style="margin-top:6px">للتحقق: أعلى قراءة فعلية في الـ6 ساعات الجاية كانت <b>${num(d.truth_next_6h_max_ppb, 2)} ppb</b> (النموذج ما شافها).</p>` : ""}
-  ${(f.reasons || []).length ? `<h3 style="margin:10px 0 4px">ليش؟</h3><ul class="anl">${f.reasons.map(r => `<li><small>${esc(r.text_ar)}</small></li>`).join("")}</ul>` : ""}</div>
-  <div class="card"><h3>ماذا لو تغيرت الرياح؟</h3><form id="swf" class="row"><select name="sector" style="width:auto;margin:0">${secs.map(x => `<option>${x}</option>`).join("")}</select>
-  <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" name="calm" style="width:auto;min-height:auto"> رياح هادئة</label><button class="btn sm">احسب</button></form><div id="swo" style="margin-top:8px"></div></div></div></div>
-  <div class="card" style="margin-top:14px"><h2>حالات غير طبيعية (آخر 7 أيام)</h2>${d.anomalies_7d.length ? `<div class="scroll"><table><tr><th>النوع</th><th>من</th><th>إلى</th><th>ساعات</th><th>الشرح</th></tr>
-  ${d.anomalies_7d.slice().reverse().map(a => `<tr><td>${badge(a.severity === "high" ? "red" : a.severity === "medium" ? "yellow" : "info", {red: a.type_ar, yellow: a.type_ar, info: a.type_ar})}</td><td>${dt(a.start)}</td><td>${dt(a.end)}</td><td class="n">${a.hours}</td><td><small>${esc(a.explain_ar)}</small></td></tr>`).join("")}</table></div>` : "<p class='sub'>ما فيه.</p>"}</div>
-  <div class="card" style="margin-top:14px"><h2>كيف اختبرنا الذكاء الاصطناعي</h2><p class="sub">تدريب على 2024 كاملة، واختبار على 2025 كاملة اللي ما شافها. نقارن دائمًا بطريقة بسيطة.</p>
-  <div class="grid g2"><div class="scroll"><table><tr><th>التوقع (2025)</th><th>الذكاء الاصطناعي</th><th>الطريقة البسيطة</th></tr>
-  ${["3h", "6h", "12h"].filter(k => ne[k]).map(k => `<tr><td>ارتفاع جديد خلال ${k.replace("h", " ساعات")} (ROC-AUC)</td><td class="n"><b>${num(ne[k].AI.ROC_AUC, 3)}</b></td><td class="n">${num(ne[k]["baseline: benzene now"].ROC_AUC, 3)}</td></tr>`).join("")}
-  ${fm.forecast_6h_MAE_ppb ? `<tr><td>خطأ توقع البنزين بعد 6 ساعات</td><td class="n"><b>${num(fm.forecast_6h_MAE_ppb.AI, 2)} ppb</b></td><td class="n">${num(fm.forecast_6h_MAE_ppb.persistence, 2)} ppb</td></tr>` : ""}</table></div>
-  <div class="scroll"><table><tr><th>اكتشاف الحالات غير الطبيعية (مزروعة في 2025)</th><th>مِسبار</th><th>حد ثابت</th></tr>
-  ${Object.entries(am.per_type || {}).map(([k, v]) => `<tr><td>${esc({spike: "قفزة", drift: "ارتفاع تدريجي", stuck: "قراءة متجمدة", ratio: "نسبة غير معتادة", missing: "بيانات ناقصة"}[k] || k)}</td><td class="n"><b>${pct(v.caught_MISBAR)}</b></td><td class="n">${pct(v.caught_fixed_limit)}</td></tr>`).join("")}</table></div></div>
-  ${rp ? `<h3 style="margin-top:14px">إعادة 2025 كاملة ساعة بساعة (${num(rp.episodes)} نوبة ارتفاع حقيقية)</h3><div class="scroll"><table><tr><th>بنفس وقت الإنذار</th><th>نوبات جاها إنذار قبلها</th><th>المهلة الوسيطة</th><th>إنذار كاذب/أسبوع</th></tr>
-  <tr><td><b>الذكاء الاصطناعي</b></td><td class="n"><b>${pct(rp.episodes_warned_before_start)}</b></td><td class="n">${num(rp.median_lead_h)} ساعات</td><td class="n">${num(rp.false_warnings_per_week, 1)}</td></tr>
-  <tr><td>الطريقة البسيطة (البنزين الحين)</td><td class="n">${pct(rp.baseline_benzene_now_same_warning_time.episodes_warned_before_start)}</td><td class="n">${num(rp.baseline_benzene_now_same_warning_time.median_lead_h)} ساعات</td><td class="n">${num(rp.baseline_benzene_now_same_warning_time.false_warnings_per_week, 1)}</td></tr>
-  <tr><td>إنذار عشوائي</td><td class="n">${pct(rp.baseline_random_same_warning_time.episodes_warned_before_start_mean_of_20)}</td><td class="n">—</td><td class="n">—</td></tr></table></div>
-  <p class="sub">بصراحة: الذكاء الاصطناعي أفضل بوضوح من العشوائي وأفضل شوي من الطريقة البسيطة، وبإنذارات كاذبة أقل. هذي محطة هواء خارجي، ودقته داخل المصنع تنثبت بعد التجربة الميدانية.</p>` : ""}</div>`);
-  stationChart($("#stch"), d.series, d.spike_threshold_ppb);
-  const sl = $("#tsl"), go2 = i => { i = Math.max(+sl.min, Math.min(+sl.max, i)); STATION_AT = hIso(i); const y = scrollY; pageStation().then(() => scrollTo(0, y)); };
+  const LVS = {green: "هادئ", yellow: "إنذار مبكر", red: "ارتفاع", inconclusive: "لا بيانات"};
+  const a = hIdx(d.range.start), b = hIdx(d.range.end), cur = hIdx(d.station_time);
+  const months = [0, 3, 6, 9].map(m => { const i = hIdx(new Date(Date.UTC(+d.range.start.slice(0, 4), m, 1)).toISOString()); return `<span style="position:absolute;left:${(i - a) / (b - a) * 100}%">${["Jan", "Apr", "Jul", "Oct"][m / 3]}${m ? "" : " " + d.range.start.slice(0, 4)}</span>`; }).join("");
+  const sec = secOf(last.wind_dir), maxLift = Math.max(1, ...(f.reasons || []).map(r => r.lift || 0));
+  const nav = `<section class="panel tnav noprint" aria-label="التنقل في الوقت"><div class="pb"><div class="row" style="align-items:flex-end;gap:16px">
+    <div><div class="lbl">ساعة المحطة</div><div class="hour" id="tslv">${dt(d.station_time)}</div><div class="cap">${STATION_AT ? `مثبّتة يدويًا · <button type="button" class="btn link" id="tnow">العودة لساعة العرض</button>` : "متزامنة مع ساعة العرض"}</div></div>
+    <div style="flex:1;min-width:260px"><input type="range" id="tsl" min="${a}" max="${b}" step="1" value="${cur}" aria-label="ساعة المحطة" aria-valuetext="${dt(d.station_time)}">
+    <div style="position:relative;height:14px;direction:ltr" class="cap">${months}<span style="position:absolute;right:0">${d.range.end.slice(5, 10)}</span></div></div>
+    <div class="row" style="direction:ltr"><button class="btn sm sec" id="tdayb">− يوم</button><button class="btn sm sec" id="thb">− ساعة</button><button class="btn sm sec" id="thf">+ ساعة</button><button class="btn sm sec" id="tdayf">+ يوم</button></div>
+    <label class="inl" style="margin:0">انتقال إلى تاريخ<input type="date" id="tdate" min="${d.range.start.slice(0, 10)}" max="${d.range.end.slice(0, 10)}" value="${d.station_time.slice(0, 10)}"></label></div></div></section>`;
+  const verdict = verdictStrip(lvl, stTxt || "—", f.benzene_now_ppb != null ? `البنزين الآن ${vu(num(f.benzene_now_ppb, 2), "ppb")} · حد الارتفاع ${vu(num(d.spike_threshold_ppb, 2), "ppb")} (أعلى 5% في 2024)` : "", "", tag(lvl, LVS), prov("real"));
+  const conds = `<div class="conds"><div><span class="lbl">بنزين · قياس</span><b>${vu(num(f.benzene_now_ppb, 3), "ppb")}</b><span class="cap">حد الارتفاع ${vu(num(d.spike_threshold_ppb, 3))}</span></div>
+    <div><span class="lbl">تولوين · قياس</span><b>${vu(num(last.toluene, 3), "ppb")}</b><span class="cap">autoGC كل ساعة</span></div>
+    <div><span class="lbl">الرياح</span><b>${last.wind_dir != null ? `${vu(num(last.wind_dir) + "°")} من <span class="mono">${sec}</span>` : "—"}</b><span class="cap">${last.wind_speed != null ? vu(num(last.wind_speed, 2), "m/s") : "—"}</span></div>
+    <div><span class="lbl">نطاق الإعادة</span><b style="font-size:14px">${vu(d.range.start.slice(0, 10) + " → " + d.range.end.slice(0, 10))}</b><span class="cap">${vu(num(b - a + 1))} ساعة حقيقية</span></div>
+    <div><span class="lbl">النموذج</span><b class="mono" style="font-size:14px">${esc(f.model || "—")}</b><span class="cap">تدرّب على 2024 · اختُبر على 2025</span></div></div>`;
+  const cid = mount("stch", stChart, d, {truth: !!localStorage.getItem("misbar_show_truth")});
+  const chart = panel("البنزين · آخر 72 ساعة وتوقع 6 ساعات", `<div class="legend"><span><i style="--c:#0E6B7A"></i>بنزين · قياس</span><span><i style="--c:#A3AB86"></i>تولوين · قياس</span><span><i class="dash" style="--c:#B23A2F"></i>حد الارتفاع ${vu(num(d.spike_threshold_ppb, 2))} (أعلى 5% في 2024)</span>
+    <span><i class="dash" style="--c:#4B4FA3"></i>◆ توقع ومدى 80%</span><span><i class="ring" style="--c:#13222D"></i>أعلى قراءة فعلية لاحقًا (لم يرها النموذج)</span><span><i class="hatch"></i>لا بيانات</span></div>
+    <div class="fig h-lg mt8" id="${cid}"></div><p class="cap mt8">الرياح: الأسهم = اتجاه هبوب الرياح كل 3 ساعات · الأعمدة = السرعة · الخط العمودي = ساعة المحطة</p>`,
+    {meta: "ppb · متوسط كل ساعة · autoGC", act: `<label class="inl noprint"><input type="checkbox" id="tvalid" ${localStorage.getItem("misbar_show_truth") ? "checked" : ""}> إظهار ما حدث فعلًا (للتحقق)</label><a class="btn sm sec" href="#station/anomalies">الحالات غير الطبيعية · 7 أيام (${d.anomalies_7d.length})</a>`,
+     foot: `المصدر: <code>/api/ai/station${STATION_AT ? "?at=" + esc(STATION_AT) : ""}</code> · قياس حقيقي من محطة EPA، والتوقع من النموذج`});
+  const fcp = panel(`توقع الذكاء الاصطناعي`, `${f.state === "quiet" ? `<div class="lbl">احتمال ارتفاع جديد فوق الحد</div>${["3h", "6h", "12h"].map(k => `<div class="mt12"><div class="row"><span>خلال ${HZ[k]}</span><b class="right">${vu(pct(R[k].probability, 1))}</b>${R[k].alarm ? `<span class="tag t-red">إنذار</span>` : ""}</div>
+      <div class="pbar mt8" role="img" aria-label="الاحتمال ${pct(R[k].probability, 1)} وحد الإنذار ${pct(R[k].alarm_threshold, 1)}"><i class="${R[k].alarm ? "alarm" : ""}" style="width:${Math.min(100, R[k].probability * 100)}%"></i><b style="inset-inline-start:${R[k].alarm_threshold * 100}%"></b></div>
+      <div class="cap">حد الإنذار ${vu(pct(R[k].alarm_threshold, 1))}</div></div>`).join("")}<p class="cap mt8">الخط الأسود = حد الإنذار، مضبوط على 2024 بإنذار كاذب 5%.</p>`
+      : `<p class="mut">التوقع للارتفاع الجديد يشتغل لما البنزين هادئ.</p>`}
+    ${f.forecast_6h_ppb ? `<div class="mt" style="border-top:1px solid var(--line-soft);padding-top:12px"><div class="lbl">البنزين المتوقع بعد 6 ساعات</div><div class="metric"><div class="v" style="color:var(--model)">${vu(num(f.forecast_6h_ppb.value, 2), "ppb")}</div></div>
+      <div class="cap">المدى 80%: ${vu(num(f.forecast_6h_ppb.range_80pct[0], 2) + "–" + num(f.forecast_6h_ppb.range_80pct[1], 2))}</div><p class="cap mt8">القيمة الوسطى تقدير للمستوى، واحتمال القفزة خطر تجاوز الحد؛ لذلك قد تكون الأولى منخفضة والثاني مرتفعًا.</p></div>` : ""}
+    ${(f.reasons || []).length ? `<div class="mt" style="border-top:1px solid var(--line-soft);padding-top:12px"><div class="lbl">لماذا؟ · كم مرة يرفع كل عامل الاحتمال عن المعتاد</div><div class="mt8">${f.reasons.map(r => `<div class="lift"><span>${esc(r.text_ar)}</span><div class="pbar"><i style="width:${(r.lift || 0) / maxLift * 100}%"></i></div><b>${vu(num(r.lift, 2) + "×")}</b></div>`).join("")}</div></div>` : ""}
+    ${d.truth_next_6h_max_ppb != null ? `<div class="mt" style="border:1px solid var(--line);border-radius:6px;padding:10px 12px"><div class="lbl">○ للتحقق — ما حدث فعلًا</div><p style="margin:4px 0 0;font-size:13px">أعلى قراءة فعلية في الـ6 ساعات التالية كانت <b>${vu(num(d.truth_next_6h_max_ppb, 2), "ppb")}</b>، ${d.truth_next_6h_max_ppb > d.spike_threshold_ppb ? "أي فوق حد الارتفاع" : "أي تحت حد الارتفاع"}. النموذج لم يرَ هذه القراءة.</p></div>` : ""}`,
+    {act: prov("model", "◇ تقدير، ليس قياسًا"), id: "fcpanel"});
+  const wif = panel("ماذا لو تغيرت الرياح؟", `<p class="cap">يعيد تشغيل النموذج نفسه بعد تغيير الرياح فقط. هذا تقدير، مو قياس.</p><div class="lbl mt8">اتجاه الرياح (من أين تهب)</div>
+    <div class="sectors mt8" role="group" aria-label="اتجاه الرياح">${SECS.map(x => `<button type="button" data-sec="${x}" class="${x === sec ? "cur" : ""}" aria-pressed="${x === WIF.sector}">${x}</button>`).join("")}</div>
+    <label class="inl mt12"><input type="checkbox" id="wcalm" ${WIF.calm ? "checked" : ""}> رياح هادئة (0.5 m/s)</label><div id="swo" class="mt12" aria-live="polite">${WIF.sector || WIF.calm ? `<div class="loading">جاري الحساب…</div>` : `<p class="cap">اختر جهة أو فعّل الرياح الهادئة لعرض النتيجة.</p>`}</div>`, {act: prov("model", "◇ تقدير")});
+  return `<div class="stack">${nav}${verdict}${conds}<div class="g84"><div class="stack">${chart}${wif}</div><div class="stack">${fcp}</div></div></div>`;
+}
+function wireMonitor(d) {
+  const sl = $("#tsl"), go2 = i => { i = Math.max(+sl.min, Math.min(+sl.max, i)); STATION_AT = hIso(i); const y = scrollY; route(true).then(() => scrollTo(0, y)); };
   const paint = () => { const p = (sl.value - sl.min) / (sl.max - sl.min) * 100; sl.style.setProperty("--p", p + "%"); };
   paint();
-  sl.oninput = () => { $("#tslv").textContent = dt(hIso(+sl.value)); paint(); };
+  sl.oninput = () => { $("#tslv").textContent = dt(hIso(+sl.value)); sl.setAttribute("aria-valuetext", dt(hIso(+sl.value))); paint(); };
   sl.onchange = () => go2(+sl.value);
   $("#thb").onclick = () => go2(+sl.value - 1); $("#thf").onclick = () => go2(+sl.value + 1);
   $("#tdayb").onclick = () => go2(+sl.value - 24); $("#tdayf").onclick = () => go2(+sl.value + 24);
-  if ($("#tnow")) $("#tnow").onclick = () => { STATION_AT = null; const y = scrollY; pageStation().then(() => scrollTo(0, y)); };
-  $("#swf").onsubmit = async e => { e.preventDefault(); const x = form(e.target);
-    const r = await api(`ai/station_what_if?sector=${x.sector}${x.calm ? "&wind_speed=0.5" : ""}${STATION_AT ? "&at=" + STATION_AT : ""}`);
-    const show = o => o.risk ? ["3h", "6h", "12h"].map(k => `${k}: ${pct(o.risk[k].probability)}${o.risk[k].alarm ? " ⚠" : ""}`).join(" · ") : "—";
-    $("#swo").innerHTML = `<p style="margin:0">الحين: ${show(r.now)}<br><b>ماذا لو: ${show(r.what_if)}</b></p><small class="sub">${esc(r.note_ar)}</small>`; };
-  autoRefresh();
+  $("#tdate").onchange = e => { if (e.target.value) go2(hIdx(e.target.value + "T" + d.station_time.slice(11, 13) + ":00")); };
+  if ($("#tnow")) $("#tnow").onclick = () => { STATION_AT = null; const y = scrollY; route(true).then(() => scrollTo(0, y)); };
+  $("#tvalid").onchange = e => { if (e.target.checked) localStorage.setItem("misbar_show_truth", "1"); else localStorage.removeItem("misbar_show_truth"); const el = $("#stch"); stChart(el, d, {truth: e.target.checked}); };
+  const run = async () => {
+    if (!WIF.sector && !WIF.calm) { $("#swo").innerHTML = `<p class="cap">اختر جهة أو فعّل الرياح الهادئة لعرض النتيجة.</p>`; return; }
+    $("#swo").innerHTML = `<div class="loading">جاري الحساب…</div>`;
+    try {
+      const r = await api(`ai/station_what_if?${WIF.sector ? "sector=" + WIF.sector : ""}${WIF.calm ? "&wind_speed=0.5" : ""}${STATION_AT ? "&at=" + STATION_AT : ""}`);
+      if (!r.now.risk || !r.what_if.risk) { $("#swo").innerHTML = `<p class="mut">التوقع للارتفاع الجديد يشتغل لما البنزين هادئ.</p><p class="cap">${esc(r.note_ar)}</p>`; return; }
+      const nowR = (d.forecast.reasons || []).map(x => x.code), wiR = (r.what_if.reasons || []), gone = (d.forecast.reasons || []).filter(x => !wiR.find(y => y.code === x.code)), added = wiR.filter(y => !nowR.includes(y.code));
+      const lbl = (WIF.sector || "") + (WIF.calm ? (WIF.sector ? " · " : "") + "رياح هادئة" : "");
+      $("#swo").innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>الأفق</th><th style="width:45%"><span class="mono">○</span> الحين · <span style="color:var(--model)">◆</span> ماذا لو (${esc(lbl)})</th><th class="n">التغيّر</th></tr></thead><tbody>
+      ${["3h", "6h", "12h"].map(k => { const a = r.now.risk[k], b = r.what_if.risk[k], x1 = a.probability * 100, x2 = b.probability * 100;
+        return `<tr><td>${HZ[k]}</td><td><div class="dumb" style="direction:ltr"><span class="ln" style="left:${Math.min(x1, x2)}%;width:${Math.abs(x2 - x1)}%"></span><span class="tk" style="left:${a.alarm_threshold * 100}%" title="حد الإنذار"></span><span class="now" style="left:${x1}%"></span><span class="wi" style="left:${x2}%"></span></div></td>
+        <td class="n">${vu(pct(a.probability, 1) + " → " + pct(b.probability, 1))}${b.alarm ? ` <span class="tag t-red">إنذار</span>` : ""}</td></tr>`; }).join("")}
+      ${r.now.forecast_6h_ppb ? `<tr><td>البنزين بعد 6س</td><td class="cap">الوسيط المتوقع</td><td class="n">${vu(num(r.now.forecast_6h_ppb.value, 2) + " → " + num(r.what_if.forecast_6h_ppb.value, 2), "ppb")}</td></tr>` : ""}</tbody></table></div>
+      <p class="cap">المقياس 0–100% · الخط الأسود = حد الإنذار</p>
+      ${gone.length ? `<p style="font-size:13px">يختفي من قائمة الأسباب: ${gone.map(x => `«${esc(x.text_ar)}»`).join("، ")}</p>` : ""}${added.length ? `<p style="font-size:13px">يظهر في قائمة الأسباب: ${added.map(x => `«${esc(x.text_ar)}»`).join("، ")}</p>` : ""}
+      <p class="cap">${esc(r.note_ar)}</p>`;
+    } catch (x) { $("#swo").innerHTML = `<div class="errbox">${esc(x.message)}</div>`; }
+  };
+  $$(".sectors button").forEach(bt => bt.onclick = () => { WIF.sector = WIF.sector === bt.dataset.sec ? null : bt.dataset.sec; $$(".sectors button").forEach(x => x.setAttribute("aria-pressed", x.dataset.sec === WIF.sector)); run(); });
+  $("#wcalm").onchange = e => { WIF.calm = e.target.checked; run(); };
+  if (WIF.sector || WIF.calm) run();
+}
+function stAnomalies(d, mc) {
+  const A = d.anomalies_7d || [], am = mc.anomaly_metrics || {}, rf = am.real_findings_without_injection || {}, fa = am.false_alarm_rate_on_real_2025_hours || {};
+  const end = tms(d.station_time), start = end - 7 * 24 * 3600000, span = end - start;
+  const grp = k => AGROUP.pol.includes(k) ? "pol" : "dq";
+  const sum = g => { const L = A.filter(a => grp(a.type) === g); return {n: L.length, h: L.reduce((s, a) => s + (a.hours || 0), 0), types: [...new Set(L.map(a => a.type_ar || ATYPE[a.type]))]}; };
+  const sp = sum("pol"), sd = sum("dq");
+  const card = (g, s, title, none, c) => `<div class="sumcard" style="--c:${s.n ? c : "var(--line)"}"><span class="lbl">${title}</span><b>${s.n ? `${s.n} ${s.n === 1 ? "حدث" : "أحداث"} · ${vu(num(s.h))} ساعة` : none}</b><span class="cap">${s.n ? esc(s.types.join(" · ")) : "خلال الفترة المعروضة"}</span></div>`;
+  const lane = k => { const L = A.filter(a => a.type === k);
+    return `<div class="lane"><div class="nm"><b>${ATYPE[k]}</b><small>${AHINT[k]}</small></div><div class="trk">${L.length ? L.map(a => { const s0 = Math.max(start, tms(a.start)), e0 = Math.min(end, tms(a.end) + 3600000);
+      const l = (s0 - start) / span * 100, w = Math.max(.6, (e0 - s0) / span * 100); return `<i style="left:${l}%;width:${w}%;background:${sevColor(a.severity)}" title="${esc(a.type_ar)} · ${a.hours} ساعة">${w > 4 ? a.hours + "س" : ""}</i>`; }).join("") : `<span class="none">لم يُرصد</span>`}<span class="now"></span></div></div>`; };
+  const fmtD = t => new Date(t).toISOString().slice(5, 16).replace("T", " ");
+  const lanes = `<div class="lanes"><div class="lane" style="border:0;min-height:0"><span></span><div class="axis"><span>${fmtD(start)}</span><span>${fmtD(start + span / 2)}</span><span>${fmtD(end)} · ساعة المحطة</span></div></div>
+    <div class="lanehd">مؤشرات تلوث محتملة</div>${AGROUP.pol.map(lane).join("")}<div class="lanehd">مشكلات في البيانات أو الجهاز</div>${AGROUP.dq.map(lane).join("")}</div>
+    <div class="legend mt12"><span>لون الشريط = الشدة:</span><span><i class="sq" style="--c:#B23A2F"></i>مرتفعة</span><span><i class="sq" style="--c:#D9A400"></i>متوسطة</span><span><i class="sq" style="--c:#8C969D"></i>منخفضة</span><span>· الرقم = عدد الساعات · الخط الداكن في اليمين = ساعة المحطة</span></div>`;
+  const table = A.length ? `<div class="tbl-wrap"><table class="cards"><thead><tr><th>النوع</th><th>المجموعة</th><th>من</th><th>إلى</th><th class="n">المدة</th><th>الشدة</th><th>ماذا يعني</th></tr></thead><tbody>
+    ${A.slice().reverse().map(a => `<tr><td data-l="النوع">${sevTag(a.severity, a.type_ar || ATYPE[a.type])}</td><td data-l="المجموعة">${grp(a.type) === "pol" ? "مؤشر تلوث محتمل" : "خلل في البيانات"}</td><td data-l="من">${dv(a.start)}</td><td data-l="إلى">${dv(a.end)}</td><td class="n" data-l="المدة">${vu(num(a.hours))} ساعة</td><td data-l="الشدة">${SEV[a.severity] || esc(a.severity)}</td><td data-l="ماذا يعني" style="min-width:240px">${esc(a.explain_ar)}</td></tr>`).join("")}</tbody></table></div>` : empty("لم يُرصد شيء غير معتاد خلال آخر 7 أيام.");
+  const pt = am.per_type || {}, fx = String(am.baseline || "").match(/=\s*([\d.]+)\s*ppb/);
+  const det = panel("ماذا يكتشف كل نوع وكم مرة نجح", `<div class="tbl-wrap"><table><thead><tr><th>النوع</th><th>المعنى</th><th class="n">مِسبار</th><th class="n">حد ثابت</th><th class="n">إنذار كاذب على 2025</th></tr></thead><tbody>
+    ${["spike", "drift", "stuck", "ratio", "missing", "pattern", "zero_run"].map(k => { const v = pt[k]; const far = (fa.per_type || {})[k];
+      return `<tr><td>${ATYPE[k]}</td><td class="cap" style="font-size:12px">${AHINT[k]}</td><td class="n"><b>${v ? vu(pct(v.caught_MISBAR)) : "—"}</b></td><td class="n">${v ? vu(pct(v.caught_fixed_limit)) : "—"}</td><td class="n">${far != null ? vu(pct(far, 1)) : "—"}</td></tr>`; }).join("")}</tbody></table></div>
+    <p class="cap mt8">${fx ? `الحد الثابت: البنزين &gt; ${vu(fx[1], "ppb")} (أعلى 1% في 2024) · ` : ""}الإنذار الكاذب على ساعات 2025 الحقيقية: ${vu(pct(fa.MISBAR_all_types_except_zero_run, 1))} لمِسبار (كل الأنواع عدا الأصفار المتتالية) مقابل ${vu(pct(fa.fixed_limit, 1))} للحد الثابت، وهو حد أعلى لأن بعض التنبيهات أحداث غير معتادة فعلًا.</p>`,
+    {meta: "اختبار بحالات مزروعة في بيانات 2025 الحقيقية · 40 من كل نوع", act: prov("valid", "○ تحقق"), foot: "المصدر: <code>/api/ai/model_card</code> · anomaly_metrics"});
+  const z = rf.share_exact_zero || {}, ev = Object.entries(rf.events_2025 || {}).sort((a, b) => b[1] - a[1]);
+  const find = panel("ما اكتشفه النموذج بنفسه", `<div class="g2"><div><div class="lbl">نسبة الساعات المسجّلة صفرًا بالضبط</div><div class="row mt8" style="gap:24px"><div class="metric"><div class="l">2024</div><div class="v">${vu(pct(z["2024"], 1))}</div></div><div class="metric"><div class="l">2025</div><div class="v">${vu(pct(z["2025"], 1))}</div></div></div>
+    <p class="cap mt8">أحداث «أصفار متتالية» في 2025: ${vu(num((rf.events_2025 || {}).zero_run))} مقابل ${vu(num((rf.events_2024 || {}).zero_run))} في 2024. المحطة صارت تسجّل أصفارًا أكثر بكثير، والكاشف أظهر هذا التغيّر في التسجيل وحده.</p></div>
+    <div><div class="lbl">أحداث 2025 حسب النوع</div><div class="mt8">${ev.map(([k, n]) => `<div class="lift" style="grid-template-columns:minmax(0,1fr) 120px 44px"><span>${ATYPE[k] || esc(k)}</span><div class="pbar"><i style="width:${n / ev[0][1] * 100}%"></i></div><b>${vu(num(n))}</b></div>`).join("")}</div></div></div>`, {act: prov("real", "بيانات حقيقية")});
+  return `<div class="stack">${panel("ماذا رصد الذكاء الاصطناعي في قراءات المحطة؟", `<p class="mut">آخر 7 أيام حتى ساعة المحطة (${dv(new Date(start).toISOString())} ← ${dv(d.station_time)}). الذكاء الاصطناعي يراجع كل قراءة ويصنّف ما هو غير معتاد في مجموعتين: ما قد يدل على تلوث فعلي، وما يدل على مشكلة في البيانات أو الجهاز.</p>
+    <div class="g2 mt12">${card("pol", sp, "مؤشرات التلوث", "لم يُرصد أي مؤشر تلوث غير معتاد", "#B23A2F")}${card("dq", sd, "جودة البيانات", "لم تُرصد مشكلات في البيانات أو الجهاز", "#8C969D")}</div>
+    <div class="mt">${lanes}</div>`, {act: prov("model", "◇ اكتشاف بالذكاء الاصطناعي")})}
+    ${panel("التفاصيل", table, {pad: !A.length, foot: "قياس حقيقي من محطة EPA · المصدر <code>/api/ai/station</code> · نص «ماذا يعني» كما يرجعه النظام"})}
+    <div class="g2">${det}${find}</div></div>`;
+}
+function stModel(mc) {
+  const fm = mc.forecast_metrics || {}, ne = fm.new_episode_warning || {}, mae = fm.forecast_6h_MAE_ppb || {}, rp = mc.replay_2025, lifts = (fm.explanation_lifts_2024 || {}).sector || {}, drv = fm.top_drivers_6h_warning || {};
+  if (!fm.new_episode_warning) return empty("بطاقة النموذج غير متاحة.");
+  const X = v => (v - 0.5) / 0.5 * 100;
+  const roc = `<div class="gap8">${["3h", "6h", "12h"].filter(k => ne[k]).map(k => { const a = ne[k].AI.ROC_AUC, b = ne[k]["baseline: benzene now"].ROC_AUC;
+    return `<div style="display:grid;grid-template-columns:80px minmax(0,1fr) 110px;gap:12px;align-items:center"><span>${HZ[k]}</span><div class="dumb" style="direction:ltr"><span class="ln" style="left:${X(Math.min(a, b))}%;width:${Math.abs(X(a) - X(b))}%"></span><span class="bs" style="left:${X(b)}%"></span><span class="wi" style="left:${X(a)}%"></span></div><span class="cap">${vu(`<b style="color:var(--model)">${num(a, 3)}</b> · ${num(b, 3)}`)}</span></div>`; }).join("")}
+    <div style="display:grid;grid-template-columns:80px minmax(0,1fr) 110px;gap:12px"><span></span><div class="axis"><span>0.5 (عشوائي)</span><span>0.75</span><span>1.0</span></div><span></span></div></div>`;
+  const mx = Math.max(mae.AI || 0, mae.same_hour_yesterday || 0, mae.persistence || 0) || 1;
+  const maeB = [["النموذج", mae.AI, "var(--model)"], ["نفس ساعة الأمس", mae.same_hour_yesterday, "var(--p0)"], ["القراءة الحالية (ثبات)", mae.persistence, "var(--p0)"]].map(([l, v, c]) => `<div class="lift" style="grid-template-columns:150px minmax(0,1fr) 76px"><span>${l}</span><div class="pbar"><i style="width:${(v || 0) / mx * 100}%;background:${c}"></i></div><b>${vu(num(v, 2), "ppb")}</b></div>`).join("");
+  const det = `<details class="more"><summary>تفاصيل التنبؤ لكل أفق</summary><div class="tbl-wrap"><table><thead><tr><th>الأفق</th><th class="n wrap">PR-AUC النموذج</th><th class="n wrap">PR-AUC البسيطة</th><th class="n wrap">الاكتشاف عند 5% إنذار كاذب (النموذج · البسيطة)</th><th class="n wrap">بحد 2024: الاكتشاف · الإنذار الكاذب</th><th class="n wrap">ساعات هادئة مقيّمة</th><th class="n wrap">نسبة النوبات الجديدة</th><th class="n wrap">حد الإنذار</th></tr></thead><tbody>
+    ${["3h", "6h", "12h"].filter(k => ne[k]).map(k => { const e = ne[k], A = e.AI, B = e["baseline: benzene now"], W = A.with_2024_threshold || {};
+      return `<tr><td>${HZ[k]}</td><td class="n">${vu(num(A.PR_AUC, 3))}</td><td class="n">${vu(num(B.PR_AUC, 3))}</td><td class="n">${vu(pct(A.recall_at_5pct_false_alarms, 1) + " · " + pct(B.recall_at_5pct_false_alarms, 1))}</td><td class="n">${vu(pct(W.recall, 1) + " · " + pct(W.false_alarm_rate, 1))}</td><td class="n">${vu(num(e.quiet_hours_scored_2025))}</td><td class="n">${vu(pct(e.new_episode_rate, 1))}</td><td class="n">${vu(pct(e.alarm_threshold_from_2024_cv, 1))}</td></tr>`; }).join("")}</tbody></table></div></details>`;
+  const q = a => a ? ` (${vu(num(a[0]) + "–" + num(a[1]))})` : "";
+  const rep = rp ? panel("إعادة 2025 كاملة ساعة بساعة", `<div class="tbl-wrap"><table><thead><tr><th>بنفس وقت الإنذار</th><th class="n">نوبات جاءها إنذار قبلها</th><th class="n">المهلة الوسيطة (الربعيات)</th><th class="n">إنذار كاذب/أسبوع</th><th class="n">ساعات في حالة إنذار</th></tr></thead><tbody>
+    <tr><td><b>الذكاء الاصطناعي</b></td><td class="n"><b>${vu(pct(rp.episodes_warned_before_start, 1))}</b></td><td class="n">${vu(num(rp.median_lead_h))} س${q(rp.lead_h_quartiles)}</td><td class="n">${vu(num(rp.false_warnings_per_week, 2))}</td><td class="n">${vu(pct(rp.share_of_hours_in_warning, 1))}</td></tr>
+    <tr><td>الطريقة البسيطة (البنزين الحين)</td><td class="n">${vu(pct(rp.baseline_benzene_now_same_warning_time.episodes_warned_before_start, 1))}</td><td class="n">${vu(num(rp.baseline_benzene_now_same_warning_time.median_lead_h))} س${q(rp.baseline_benzene_now_same_warning_time.lead_h_quartiles)}</td><td class="n">${vu(num(rp.baseline_benzene_now_same_warning_time.false_warnings_per_week, 2))}</td><td class="n">${vu(pct(rp.baseline_benzene_now_same_warning_time.share_of_hours_in_warning, 1))}</td></tr>
+    <tr><td>إنذار عشوائي (متوسط 20 مرة)</td><td class="n">${vu(pct(rp.baseline_random_same_warning_time.episodes_warned_before_start_mean_of_20, 1))}</td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr></tbody></table></div>
+    <div class="honest mt12">بصراحة: الذكاء الاصطناعي أفضل بوضوح من العشوائي وأفضل شوي من الطريقة البسيطة، وبإنذارات كاذبة أقل. هذي محطة هواء خارجي، ودقته داخل المصنع تنثبت بعد التجربة الميدانية.</div>`,
+    {meta: `${vu(num(rp.hours_replayed))} ساعة · ${vu(num(rp.episodes))} نوبة ارتفاع حقيقية · الإنذار يُحسب فقط إذا جاء قبل الارتفاع`, act: prov("valid", "○ للتحقق")}) : "";
+  const lmax = Math.max(1, ...Object.values(lifts));
+  const wind = panel("اتجاه الرياح وخطر الارتفاع", `<div style="display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;align-items:end;height:150px;position:relative;direction:ltr">
+    <div style="position:absolute;left:0;right:0;bottom:${1 / lmax * 120 + 30}px;border-top:1px dashed var(--ink)" title="المعتاد 1×"></div>
+    ${SECS.map(k => `<div style="display:grid;gap:4px;justify-items:center"><b style="font-size:12px">${vu(num(lifts[k], 2) + "×")}</b><div style="width:70%;height:${(lifts[k] || 0) / lmax * 120}px;background:${lifts[k] >= 1 ? "var(--derived)" : "var(--p0)"};border-radius:2px 2px 0 0"></div><span class="mono" style="font-size:11px">${k}</span></div>`).join("")}</div>
+    <p class="cap mt8">كم مرة يرتفع احتمال ارتفاع البنزين خلال 6 ساعات حسب جهة الرياح · الخط المتقطع = المعتاد (1×) · بيانات 2024.${Object.keys(drv).length ? ` أهم عوامل إنذار 6 ساعات: ${Object.entries(drv).slice(0, 3).map(([k, v]) => `${{wind_speed: "سرعة الرياح", wind_cos: "اتجاه الرياح", wind_speed_mean6: "متوسط السرعة 6 ساعات", hour_cos: "ساعة اليوم", toluene: "التولوين", benzene_mean24: "متوسط البنزين 24 ساعة", dow: "يوم الأسبوع", benzene: "البنزين"}[k] || k} (${vu(num(v, 3))})`).join("، ")}.` : ""}</p>`, {act: prov("derived")});
+  return `<div class="stack"><p class="mut" style="margin:0">كل الأرقام هنا من <code>/api/ai/model_card</code>: بيانات EPA الحقيقية، تدريب على 2024 واختبار على 2025 التي لم يرها النموذج. المقارنة دائمًا بطريقة بسيطة.</p>
+    <div class="g2">${panel("التنبؤ بارتفاع جديد · ROC-AUC", roc + `<div class="legend mt12"><span><span style="color:var(--model)">◆</span> النموذج</span><span>○ الطريقة البسيطة (البنزين الحين)</span></div>`, {meta: "المقياس 0.5 (عشوائي) → 1.0", act: prov("valid", "○ تحقق")})}
+    ${panel("خطأ توقع البنزين بعد 6 ساعات", maeB, {meta: "MAE · الأقل أفضل", act: prov("valid", "○ تحقق")})}</div>
+    <section class="panel"><div class="pb" style="padding-top:4px">${det}</div></section>${rep}${wind}</div>`;
+}
+/* ---- simulation tab (moved from the overview; same endpoints and behaviour) ---- */
+let SIMP = {i: null, playing: false};
+async function stSim(d) {
+  await demoClock(); const [demo, fs] = await Promise.all([api("demo/status").catch(() => ({})), get("facilities")]);
+  let sim = null; fs.forEach(f => (f.sensors || []).forEach(s => { if (s.code === "MSB-001") sim = {f, s}; }));
+  const ser = sim ? await api(`sensors/${sim.s.id}/series?hours=72`).catch(() => null) : null;
+  const rows = ser ? ser.hourly : [], cs = (await get("cases").catch(() => [])).filter(c => sim && c.facility_id === sim.f.id && c.status !== "closed");
+  const iY = rows.findIndex(r => r.status === "yellow"), iR = rows.findIndex(r => r.status === "red" || r.status === "purple");
+  if (demo.running || SIMP.i == null || SIMP.i >= rows.length) SIMP.i = rows.length - 1;
+  STSIM = {rows, demo, markers: [iY >= 0 ? {i: iY, label: "أول إنذار مبكر", color: "#8A5D00"} : null, iR >= 0 ? {i: iR, label: "أول ساعة حمراء", color: "#B23A2F"} : null].filter(Boolean)};
+  const cid = mount("simch", devChart, rows, {markers: STSIM.markers, play: SIMP.i});
+  const live = panel("معاينة حية: كيف ترتفع المستويات حتى البلاغ", rows.length ? `<div class="g84" style="gap:16px"><div>${LEG_DEV}<div class="fig h-lg mt8" id="${cid}"></div>
+    <div class="row mt8 noprint">${demo.running ? `<span class="cap">ساعة العرض تعمل: الرسم يتحدث مع كل تحديث.</span>` : `<button class="btn sm" id="sp-play">${SIMP.playing ? "إيقاف مؤقت" : "تشغيل الإعادة"}</button><button class="btn sm sec" id="sp-restart">من البداية</button><span class="cap">إعادة عرض السلسلة المحمّلة (آخر 72 ساعة).</span>`}</div></div>
+    <div id="sp-read" aria-live="polite">${simReadout(rows, SIMP.i)}</div></div>` : empty("لا توجد قراءات للجهاز المحاكى."),
+    {act: prov("sim"), foot: `الشريط تحت الرسم = حكم الجهاز كل ساعة. المصدر <code>/api/sensors/${sim ? sim.s.id : "—"}/series?hours=72</code> ونفس قواعد المحرك؛ لا حدود جديدة.`});
+  const clockG = panel("ساعة العرض", `<table class="kv"><tbody><tr><td>الحالة</td><td><b>${demo.running ? "تشتغل" : "متوقفة"}</b></td></tr><tr><td>ساعة العرض</td><td>${dv(CLOCK)}</td></tr><tr><td>ساعة المحطة المتزامنة</td><td>${dv(d.range.demo_synced)}</td></tr><tr><td>الدورة</td><td>كل 5 دقائق</td></tr></tbody></table>
+    <div class="row mt12">${demo.running ? `<button class="btn sec" id="dstop" data-demo>إيقاف</button>` : `<button class="btn" id="dstart" data-demo>تشغيل</button>`}
+    <label class="inl">السرعة <select id="spd">${[1, 5, 12, 30].map(s => `<option value="${s}" ${demo.speed == s ? "selected" : ""}>${s} دورة/ثانية</option>`).join("")}</select></label></div>
+    <div class="row mt8"><button class="btn sec" id="djump" data-demo>تقديم 6 ساعات (72 دورة)</button><button class="btn sec" id="djump24" data-demo>تقديم يوم (288 دورة)</button></div>
+    <p class="cap mt8">أثناء التشغيل تتحدث كل الصفحات تلقائيًا كل 6 ثوانٍ، ما عدا عند فتح لوحة جانبية.</p>`, {act: `<span class="cap">المدير وETMA</span>`});
+  const byp = can.bypass() ? panel("محاكاة سيناريو طارئ: عطل تحويل", `<p>الجهاز يتوقف عن معالجة الهواء لمدة <b>ساعتين</b>. عندما تقل إزالة البنزين والتولوين عن 10% لمدة 30 دقيقة يصبح الحكم «طوارئ».</p>
+    <button class="btn crit" id="dbyp">محاكاة عطل تحويل…</button>
+    <div class="confirm mt12" id="byp-confirm" hidden><b>قبل التأكيد، سيحدث التالي:</b><ul><li>بلاغ طوارئ (بنفسجي) يُفتح عند المنشأة وETMA</li><li>رسائل نصية واتصال آلي وإشارة ضوئية عند منصة التعبئة (كلها محاكاة، تُسجَّل في سجل التواصل)</li><li>يُسجَّل في سجل التدقيق باسمك</li></ul>
+    <div class="row"><button class="btn crit fill" id="byp-ok">تأكيد بدء العطل</button><button class="btn sec" id="byp-no">إلغاء</button></div></div>`, {act: `${tag("purple")}<span class="cap">المدير فقط</span>`}) : "";
+  const st = sim ? panel("حالة الجهاز المحاكى الآن", `<div class="row"><span class="mono"><b>${esc(sim.s.code)}</b></span>${tag(sim.s.status)}</div><table class="kv mt8"><tbody><tr><td>آخر قراءة</td><td>${dv(sim.s.last_seen)}</td></tr>
+    <tr><td>البلاغات المفتوحة</td><td>${cs.length ? cs.map(c => `<a class="mono" href="#case-${c.id}">${esc(c.code)}</a>`).join(" · ") : "—"}</td></tr><tr><td>اختراق الكربون</td><td>${vu(pct(sim.s.ai_p, 1))}</td></tr></tbody></table>`) : "";
+  const roles = panel("من يرى هذا التبويب", `<table><thead><tr><th>الدور</th><th class="n">ساعة العرض</th><th class="n">عطل التحويل</th></tr></thead><tbody><tr><td>مدير النظام</td><td class="n ok">✓</td><td class="n ok">✓</td></tr><tr><td>منسق ETMA</td><td class="n ok">✓</td><td class="n">—</td></tr><tr><td>المدقق والمنشآت</td><td class="n">—</td><td class="n">—</td></tr></tbody></table>`);
+  return `<div class="simframe stack"><div class="row"><span class="prov sim">محاكاة</span><b>يتحكم بالجهاز المحاكى MSB-001 وساعة العرض.</b></div>
+    <p class="mut" style="margin:0">لا يغيّر بيانات EPA الحقيقية؛ المحطة تعيد ساعة 2025 المقابلة لساعة العرض. القراءات تمر بنفس مسار الجهاز الحقيقي: المحرك والذكاء الاصطناعي والتنبيهات.</p>
+    ${live}<div class="g3">${clockG}${byp || st}${byp ? st : roles}</div>${byp ? roles : ""}</div>`;
+}
+let STSIM = null;
+function simReadout(rows, i) {
+  const r = rows[i]; if (!r) return "";
+  return `<div class="gap8"><div><div class="lbl">الساعة</div><b>${dv(r.t)}</b></div><div class="metric"><div class="l">بنزين بعد الجهاز</div><div class="v" style="color:var(--p1)">${vu(num(r.b1, 1), "ppb")}</div><div class="cap">قبل الجهاز ${vu(num(r.b0, 1), "ppb")}</div></div>
+    <div><div class="lbl">حكم الجهاز</div>${tag(r.status)}<p style="font-size:13px;margin-top:6px">${MSG[r.status] || ""}</p></div></div>`;
+}
+function wireSim() {
+  const busy = on => $$("[data-demo]").forEach(b => b.disabled = on);
+  const sp = () => parseFloat($("#spd").value);
+  if ($("#dstart")) $("#dstart").onclick = safe(async () => { busy(true); await api("demo/start", {body: {speed: sp()}}); toast("بدأت المحاكاة"); route(true); });
+  if ($("#dstop")) $("#dstop").onclick = safe(async () => { busy(true); await api("demo/stop", {body: {}}); route(true); });
+  $("#djump").onclick = safe(async () => { busy(true); toast("جاري تقديم 6 ساعات…"); try { await api("demo/jump", {body: {hours: 6}}); toast("تقدمنا 6 ساعات"); } finally { route(true); } });
+  $("#djump24").onclick = safe(async () => { busy(true); toast("جاري تقديم 24 ساعة…"); try { await api("demo/jump", {body: {hours: 24}}); toast("تقدمنا يوم"); } finally { route(true); } });
+  if ($("#dbyp")) { $("#dbyp").onclick = () => { $("#byp-confirm").hidden = false; $("#byp-ok").focus(); }; $("#byp-no").onclick = () => { $("#byp-confirm").hidden = true; $("#dbyp").focus(); };
+    $("#byp-ok").onclick = safe(async () => { $("#byp-ok").disabled = true; await api("demo/bypass", {body: {hours: 2}}); $("#byp-confirm").hidden = true; toast("بدأ عطل التحويل: الجهاز ما يعالج لمدة ساعتين"); }); }
+  const el = $("#simch"); if (!el || !STSIM) return;
+  const show = () => { const c = el._c; if (c) { c.opt.play = SIMP.i; devChart(el, STSIM.rows, c.opt); } $("#sp-read").innerHTML = simReadout(STSIM.rows, SIMP.i); };
+  const stop = () => { clearInterval(ANIM); SIMP.playing = false; if ($("#sp-play")) $("#sp-play").textContent = "تشغيل الإعادة"; };
+  const play = () => { if (SIMP.i >= STSIM.rows.length - 1) SIMP.i = 0; SIMP.playing = true; $("#sp-play").textContent = "إيقاف مؤقت";
+    clearInterval(ANIM); ANIM = setInterval(() => { if (!document.contains(el)) return clearInterval(ANIM); SIMP.i++; if (SIMP.i >= STSIM.rows.length - 1) { SIMP.i = STSIM.rows.length - 1; show(); return stop(); } show(); }, 220); };
+  if ($("#sp-play")) $("#sp-play").onclick = () => SIMP.playing ? stop() : play();
+  if ($("#sp-restart")) $("#sp-restart").onclick = () => { stop(); SIMP.i = 0; show(); };
+  SIMP.playing = false;
 }
 function facTable(fs) {
   return `<div class="scroll"><table><tr><th>المنشأة</th><th>الرقم</th><th>المدينة</th><th>النشاط</th><th>الحالة الحين</th><th>اختراق الكربون</th><th>إزالة البنزين 24س</th><th>بلاغات</th></tr>
