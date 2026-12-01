@@ -13,7 +13,7 @@ An Arabic-first monitoring platform that compares benzene before and after a pla
 ![Tests](https://img.shields.io/badge/tests-113%20checks-2E7D4F)
 ![License](https://img.shields.io/badge/license-MIT-46545E)
 
-[العربية](README_AR.md) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [AI results](#ai-results-real-epa-data) · [Limitations](#limitations)
+[العربية](README_AR.md) · [3D walkthrough](#3d-walkthrough) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [AI results](#ai-results-real-epa-data) · [Limitations](#limitations)
 
 <img src="docs/screenshots/overview.jpg" alt="MISBAR overview dashboard" width="900">
 
@@ -41,6 +41,18 @@ flowchart LR
     F --> G[Plant + ETMA<br/>follow-up to closure]
     G --> H[Reports for the regulator]
 ```
+
+## 3D walkthrough
+
+An interactive 3D model of a paint plant shows the whole chain: the carbon filter saturating, benzene leaving the stack, the people exposed downwind, the P0/P1 sampling lines, the KAUST laser cell, the 4G gateway and the MISBAR dashboard.
+
+<p align="center"><img src="docs/3d-walkthrough.gif" alt="MISBAR 3D walkthrough preview" width="720"></p>
+
+- **Try it in the browser:** [full walkthrough](https://<your-username>.github.io/misbar-benzene-monitor/) · [scenario A: the people around the plant](https://<your-username>.github.io/misbar-benzene-monitor/?scenario=a) · [scenario B: what the stack test misses](https://<your-username>.github.io/misbar-benzene-monitor/?scenario=b)
+- **Full recordings (1080p):** in the [releases](../../releases)
+- **Source:** [`simulation-3d/`](simulation-3d) (React, Three.js, Vite)
+
+The plant, people and distances in the model are illustrative; the setting (Second Industrial City, Dammam) is real.
 
 ## Features
 
@@ -159,6 +171,7 @@ python -m misbar_ai.replay_2025   # hour-by-hour replay of 2025
 | AI | scikit-learn (gradient boosting, isolation forest), NumPy, pandas, Yoon–Nelson model |
 | Assistant | Groq API with tool calling, ReportLab for Arabic PDFs |
 | Frontend | Vanilla JavaScript, hand-built SVG charts, no build step |
+| 3D walkthrough | React, Three.js (react-three-fiber), Vite |
 | Deployment | `render.yaml` blueprint for Render |
 
 ## Project structure
@@ -176,6 +189,7 @@ ai_results/            Evaluation results (JSON)
 research/              Original research scripts, kept for reproducibility
 knowledge/             Reference library used by the assistant
 tests/                 Engine, AI, smoke and assistant tests
+simulation-3d/         Interactive 3D walkthrough (React, Three.js, Vite), published with GitHub Pages
 ```
 
 More detail: [README_AR.md](README_AR.md) (Arabic), [AI_API_CONTRACT.md](AI_API_CONTRACT.md), [CHATBOT_AR.md](CHATBOT_AR.md).

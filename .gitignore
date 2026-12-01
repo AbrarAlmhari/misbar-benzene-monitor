@@ -9,3 +9,8 @@ MORNING_REPORT.md
 design_reference/
 .claude/
 *.log
+simulation-3d/node_modules/
+simulation-3d/dist/
+simulation-3d/video/
+simulation-3d/shots/
+*.tsbuildinfo
