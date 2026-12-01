@@ -1,0 +1,28 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Engine tests
+        run: python tests/test_engine.py
+      - name: AI tests
+        run: python tests/test_ai.py
+      - name: System smoke test
+        run: python tests/smoke_test.py
+      - name: Assistant tests (offline)
+        run: python tests/test_chat.py
+        env:
+          PYTHONUTF8: "1"

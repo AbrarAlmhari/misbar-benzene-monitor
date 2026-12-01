@@ -6,3 +6,6 @@ __pycache__/
 .pytest_cache/
 morning_samples/
 MORNING_REPORT.md
+design_reference/
+.claude/
+*.log
