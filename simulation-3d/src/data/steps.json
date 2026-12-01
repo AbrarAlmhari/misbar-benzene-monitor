@@ -1,0 +1,318 @@
+{
+  "meta": {
+    "title_en": "MISBAR — 3D walkthrough",
+    "title_ar": "مِسبار — جولة ثلاثية الأبعاد",
+    "scenario": "byproduct",
+    "note": "All readings are SIMULATED teaching values (source_type = synthetic_demo). P0/P1 values come from the MISBAR handbook worked example (toluene 180->60 ppb, benzene 20->45 ppb).",
+    "badge_en": "Simulation — illustrative models, no physical device connected",
+    "badge_ar": "محاكاة توضيحية — نماذج تخيلية ولا يوجد جهاز فعلي متصل"
+  },
+  "lod_ppb": {
+    "benzene": 11.4,
+    "toluene": 9.7,
+    "ethylbenzene": 9.1,
+    "m_xylene": 10.0,
+    "o_xylene": 15.6,
+    "p_xylene": 12.9
+  },
+  "readings": {
+    "P0": {
+      "toluene": 180,
+      "benzene": 20
+    },
+    "P1": {
+      "toluene": 60,
+      "benzene": 45
+    },
+    "P2": {
+      "toluene": 22,
+      "benzene": 8
+    },
+    "village_normal": {
+      "toluene": 4,
+      "benzene": 2
+    },
+    "village_plume": {
+      "toluene": 30,
+      "benzene": 14
+    },
+    "carbon_P0": {
+      "toluene": 179,
+      "benzene": 45
+    },
+    "carbon_P1": {
+      "toluene": 3,
+      "benzene": 90
+    }
+  },
+  "steps": [
+    {
+      "id": "intro",
+      "n": 0,
+      "chapter": "Start",
+      "title_en": "MISBAR — from factory air to a trusted decision",
+      "title_ar": "مِسبار — من هواء المصنع إلى قرار موثوق",
+      "caption_en": "A guided simulation. No physical device is connected; every machine is an illustrative model.",
+      "caption_ar": "جولة محاكاة موجَّهة. لا يوجد جهاز فعلي متصل، وكل الأجهزة نماذج توضيحية.",
+      "focus": "title card over a slow aerial orbit of the whole site",
+      "visuals": [
+        "Large bilingual title card",
+        "Colour legend: toluene = blue, benzene = red, clean air = white"
+      ]
+    },
+    {
+      "id": "overview",
+      "n": 1,
+      "chapter": "Site",
+      "title_en": "The site",
+      "title_ar": "الموقع",
+      "caption_en": "An industrial area in the Eastern Province: a paint plant, its air-treatment line, and a village downwind.",
+      "caption_ar": "منطقة صناعية في المنطقة الشرقية: مصنع دهانات، وخط معالجة الهواء، وقرية في اتجاه الرياح.",
+      "focus": "high aerial 3/4 view showing factory, PCO line, analyser shelter, village, ETMA office; wind arrow on ground",
+      "visuals": [
+        "Floating labels on each place",
+        "Animated wind arrow",
+        "Small 'not to scale' note"
+      ]
+    },
+    {
+      "id": "factory",
+      "n": 2,
+      "chapter": "Factory",
+      "title_en": "Paint plant",
+      "title_ar": "مصنع الدهانات",
+      "caption_en": "Toluene is a solvent blended into paint. Extraction hoods send its vapour to the exhaust — the air we must check before and after treatment.",
+      "caption_ar": "التولوين مذيب يُمزج في الدهانات، وتسحب أغطية الشفط أبخرته إلى العادم — وهذا الهواء الذي نتحقق منه قبل المعالجة وبعدها.",
+      "focus": "cutaway of the plant interior: mixing vessels, hoods, ducts merging to the main exhaust",
+      "visuals": [
+        "Agitators turning",
+        "Blue particles rising into hoods and flowing into the duct",
+        "Toluene storage tank outside with flammable symbol"
+      ],
+      "hotspots": [
+        {
+          "label_en": "Toluene",
+          "label_ar": "التولوين",
+          "text_en": "C₇H₈ — an aromatic solvent: a benzene ring with one methyl (CH₃) group.",
+          "text_ar": "C₇H₈ — مذيب عطري: حلقة بنزين مع مجموعة ميثيل (CH₃) واحدة."
+        }
+      ]
+    },
+    {
+      "id": "workers",
+      "chapter": "Factory",
+      "title_en": "The people most at risk: the workers",
+      "title_ar": "الأكثر عرضة للخطر: العمّال",
+      "caption_en": "Workers at the vessels and the filling line breathe this air every shift. Benzene has no smell warning and no safe level, and nothing at the workstation alerts them — that is why MISBAR exists.",
+      "caption_ar": "العمّال عند الخلاطات وخط التعبئة يتنفسون هذا الهواء كل وردية. البنزين لا رائحة تنبّه منه ولا مستوى آمن له، ولا شيء في موقع العمل ينبّههم — ولهذا وُجد مِسبار.",
+      "focus": "workers breathing vapour",
+      "visuals": [
+        "Breathing-zone vapour",
+        "No alarm"
+      ],
+      "n": 3
+    },
+    {
+      "id": "carbon",
+      "chapter": "Carbon",
+      "title_en": "The treatment: activated carbon",
+      "title_ar": "المعالجة: فلتر الكربون النشط",
+      "caption_en": "The exhaust goes through an activated-carbon filter. While the carbon is fresh it holds both gases — toluene (blue) and benzene (red) — and clean air leaves.",
+      "caption_ar": "يمر العادم عبر فلتر كربون نشط. ما دام الكربون جديدًا يمسك الغازين — التولوين (أزرق) والبنزين (أحمر) — ويخرج هواء نظيف.",
+      "focus": "carbon filter cutaway",
+      "visuals": [
+        "Adsorption"
+      ],
+      "n": 4
+    },
+    {
+      "id": "rollup",
+      "chapter": "Carbon",
+      "title_en": "Roll-up: the filter releases benzene",
+      "title_ar": "Roll-up: الفلتر يُطلق البنزين",
+      "caption_en": "Toluene sticks to carbon more strongly than benzene. As the carbon fills up, toluene pushes the stored benzene out — benzene after the filter can exceed benzene before it, while toluene still looks removed.",
+      "caption_ar": "التولوين يلتصق بالكربون أقوى من البنزين. ومع امتلاء الكربون يطرد التولوين البنزين المخزّن — فيصبح البنزين بعد الفلتر أعلى منه قبله، بينما يبدو التولوين مُزالًا.",
+      "focus": "carbon filter saturating, benzene released",
+      "visuals": [
+        "Saturation gauge"
+      ],
+      "show_readings": [
+        "carbon_P0",
+        "carbon_P1"
+      ],
+      "n": 5
+    },
+    {
+      "id": "p0",
+      "n": 6,
+      "chapter": "Treatment",
+      "title_en": "P0 — air before the filter",
+      "title_ar": "P0 — الهواء قبل الفلتر",
+      "caption_en": "A probe inside the duct and a small sample pump draw a steady stream of air from before the carbon filter into its own line to the sensor.",
+      "caption_ar": "مسبار داخل الأنبوب ومضخة عينة صغيرة يسحبان تيارًا ثابتًا من الهواء قبل فلتر الكربون إلى خط خاص به يصل إلى الحساس.",
+      "focus": "P0 sampling station",
+      "visuals": [
+        "Air drawn into the probe"
+      ],
+      "show_readings": [
+        "carbon_P0"
+      ]
+    },
+    {
+      "id": "p1",
+      "n": 7,
+      "chapter": "Treatment",
+      "title_en": "P1 — air after the filter",
+      "title_ar": "P1 — الهواء بعد الفلتر",
+      "caption_en": "A second probe and pump sample the air leaving the filter through a separate line. Comparing P1 with P0 shows what the filter really releases.",
+      "caption_ar": "مسبار ومضخة ثانيان يأخذان عينة من الهواء الخارج من الفلتر عبر خط منفصل. ومقارنة P1 بـP0 تكشف ما يُطلقه الفلتر فعلًا.",
+      "focus": "P1 sampling station",
+      "visuals": [
+        "Air drawn into the probe"
+      ],
+      "show_readings": [
+        "carbon_P0",
+        "carbon_P1"
+      ]
+    },
+    {
+      "id": "sampling",
+      "n": 8,
+      "chapter": "Sensor",
+      "title_en": "Two lines, one sensor",
+      "title_ar": "خطّان وحساس واحد",
+      "caption_en": "Both pumps run all the time. The selector valve sends P0, then P1, to the same laser sensor — one cycle about every 5 minutes, with the line purged in between.",
+      "caption_ar": "المضختان تعملان باستمرار، وصمام الاختيار يرسل P0 ثم P1 إلى حساس الليزر نفسه — دورة كل 5 دقائق تقريبًا، مع تنظيف الخط بينهما.",
+      "focus": "sample tubes from P0 and P1 to the analyser shelter; valve alternates P0 -> P1",
+      "visuals": [
+        "Pulses travel along the tubes",
+        "Valve indicator switches"
+      ],
+      "show_readings": [
+        "carbon_P0",
+        "carbon_P1"
+      ]
+    },
+    {
+      "id": "sensor_overview",
+      "n": 9,
+      "chapter": "Sensor",
+      "title_en": "The laser BTEX sensor",
+      "title_ar": "حساس BTEX الليزري",
+      "caption_en": "Based on KAUST and Saudi Aramco research (Mhanna et al., 2024). This is an illustrative model of the published setup.",
+      "caption_ar": "مبني على بحث كاوست وأرامكو السعودية (Mhanna وزملاؤه، 2024). هذا نموذج توضيحي للتصميم المنشور.",
+      "focus": "analyser cabinet door opens; optical breadboard with all parts labelled",
+      "visuals": [
+        "Hero device #2",
+        "Labels: interband cascade laser 3.29 µm; alignment laser; mirrors; 5 cm optical cell; focusing lens; photodetector; PicoScope; computer with DNN"
+      ]
+    },
+    {
+      "id": "cavity",
+      "n": 10,
+      "chapter": "Sensor",
+      "title_en": "Inside the optical cell",
+      "title_ar": "داخل الخلية البصرية",
+      "caption_en": "The beam enters a 5 cm cell off-axis and bounces between two mirrors — an effective path of about 139 metres.",
+      "caption_ar": "يدخل الشعاع خلية طولها 5 سم بزاوية مائلة وينعكس بين مرآتين — فيصبح مساره الفعّال نحو 139 مترًا.",
+      "focus": "macro view along the cell; beam bounces; 11 spots appear one by one in a ring on the mirror",
+      "visuals": [
+        "Counter animates 5 cm -> 139 m",
+        "Ring of 11 spots"
+      ],
+      "hotspots": [
+        {
+          "label_en": "Mirrors",
+          "label_ar": "المرايا",
+          "text_en": "Two ZnSe mirrors reflect 99.96% of the light, giving a cavity gain of about 2,800.",
+          "text_ar": "مرآتان من ZnSe تعكسان 99.96% من الضوء، فيصل تضخيم التجويف إلى نحو 2,800 مرة."
+        }
+      ]
+    },
+    {
+      "id": "spectrum",
+      "n": 11,
+      "chapter": "Sensor",
+      "title_en": "Overlapping fingerprints",
+      "title_ar": "بصمات متداخلة",
+      "caption_en": "Each BTEX gas absorbs infrared light near 3.29 µm, but their fingerprints overlap in one signal.",
+      "caption_ar": "يمتص كل غاز من غازات BTEX الأشعة تحت الحمراء قرب 3.29 ميكرومتر، لكن بصماتها تتداخل في إشارة واحدة.",
+      "focus": "the PicoScope / computer screen grows into a large floating panel showing one composite absorbance curve made of six coloured layers",
+      "visuals": [
+        "Six thin coloured curves stack into one thick curve",
+        "x-axis: 3039.25-3040.5 cm⁻¹"
+      ]
+    },
+    {
+      "id": "dnn",
+      "n": 12,
+      "chapter": "Sensor",
+      "title_en": "The neural network separates them",
+      "title_ar": "الشبكة العصبية تفصلها",
+      "caption_en": "A deep neural network splits the signal into benzene, toluene, ethylbenzene and three xylenes — down to about 10 ppb.",
+      "caption_ar": "شبكة عصبية عميقة تفصل الإشارة إلى بنزين وتولوين وإيثيل بنزين وثلاثة زايلينات — بحدود كشف تقارب 10 أجزاء في المليار.",
+      "focus": "floating network diagram: input spectrum -> 4 hidden layers (132, 64, 32, 16 nodes, drawn simplified) -> 6 output bars with LOD lines",
+      "visuals": [
+        "Nodes light up left to right",
+        "Six bars with dashed LOD lines (11.4, 9.7, 9.1, 10.0, 15.6, 12.9 ppb at 10 s)"
+      ],
+      "show_readings": [
+        "carbon_P0",
+        "carbon_P1"
+      ]
+    },
+    {
+      "id": "gateway",
+      "chapter": "Data",
+      "title_en": "The gateway sends the data",
+      "title_ar": "البوابة ترسل البيانات",
+      "caption_en": "An industrial gateway stamps each cycle with time and point, stores it if the link drops, and sends it encrypted over 4G/5G to MISBAR. It never touches the plant's control network.",
+      "caption_ar": "بوابة صناعية تختم كل دورة بالوقت والنقطة، وتخزّنها إذا انقطع الاتصال، وترسلها مشفّرة عبر 4G/5G إلى مِسبار — دون أي ربط بشبكة التحكم في المصنع.",
+      "focus": "sensor computer -> gateway -> laptop, data packets",
+      "visuals": [
+        "Data packets along the cable",
+        "Wireless pulses from the gateway"
+      ],
+      "n": 13
+    },
+    {
+      "id": "laptop",
+      "chapter": "MISBAR",
+      "title_en": "MISBAR receives the cycle",
+      "title_ar": "مِسبار يستلم الدورة",
+      "caption_en": "Every 5 minutes MISBAR checks the new cycle in four steps: quality, comparison, interpretation and persistence.",
+      "caption_ar": "كل 5 دقائق يفحص مِسبار الدورة الجديدة بأربع خطوات: الجودة، والمقارنة، والتفسير، والتكرار.",
+      "focus": "close on the laptop screen",
+      "visuals": [
+        "Placeholder dashboard on the laptop"
+      ],
+      "n": 14
+    },
+    {
+      "id": "dashboard",
+      "chapter": "MISBAR",
+      "title_en": "The verdict: the filter is releasing benzene",
+      "title_ar": "الحكم: الفلتر يُطلق البنزين",
+      "caption_en": "Toluene removal looks perfect (98.3%), but benzene after the filter rose from 45 to 90 ppb for 3 cycles in a row: red alert, and a case opens for the plant and ETMA at the same moment.",
+      "caption_ar": "إزالة التولوين تبدو ممتازة (98.3%)، لكن البنزين بعد الفلتر ارتفع من 45 إلى 90 جزءًا في المليار لثلاث دورات متتالية: إنذار أحمر، وتُفتح حالة للمصنع وجمعية ETMA في اللحظة نفسها.",
+      "focus": "MISBAR placeholder interface",
+      "visuals": [
+        "Placeholder dashboard"
+      ],
+      "n": 15
+    },
+    {
+      "id": "system",
+      "chapter": "MISBAR",
+      "title_en": "The whole chain",
+      "title_ar": "السلسلة كاملة",
+      "caption_en": "Factory air → activated-carbon filter → P0 / P1 sampling → laser sensor → gateway → MISBAR. One sensor tells benzene from toluene; MISBAR turns it into a decision.",
+      "caption_ar": "هواء المصنع ← فلتر الكربون النشط ← سحب P0 وP1 ← حساس الليزر ← البوابة ← مِسبار. حساس واحد يميّز البنزين عن التولوين، ومِسبار يحوّل القراءة إلى قرار.",
+      "focus": "wide view of the line, shelter and data path",
+      "visuals": [
+        "Labels on every stage"
+      ],
+      "n": 16
+    }
+  ]
+}

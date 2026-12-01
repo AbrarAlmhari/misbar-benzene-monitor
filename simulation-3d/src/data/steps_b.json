@@ -1,0 +1,283 @@
+{
+  "meta": {
+    "title_en": "MISBAR — what the stack test does not see",
+    "title_ar": "مِسبار — ما لا يراه اختبار المدخنة",
+    "scenario": "b",
+    "note": "All readings are SIMULATED teaching values (source_type = synthetic_demo). P0/P1 values come from the MISBAR handbook worked example (toluene 180->60 ppb, benzene 20->45 ppb). Site, plant and permit values are illustrative.",
+    "badge_en": "Simulation — illustrative models, no physical device connected",
+    "badge_ar": "محاكاة توضيحية — نماذج تخيلية ولا يوجد جهاز فعلي متصل",
+    "site_en": "Second Industrial City, Dammam (MODON) — Eastern Province",
+    "site_ar": "المدينة الصناعية الثانية بالدمام (مدن) — المنطقة الشرقية"
+  },
+  "lod_ppb": {
+    "benzene": 11.4,
+    "toluene": 9.7,
+    "ethylbenzene": 9.1,
+    "m_xylene": 10.0,
+    "o_xylene": 15.6,
+    "p_xylene": 12.9
+  },
+  "readings": {
+    "P0": {
+      "toluene": 180,
+      "benzene": 20
+    },
+    "P1": {
+      "toluene": 60,
+      "benzene": 45
+    },
+    "P2": {
+      "toluene": 22,
+      "benzene": 8
+    },
+    "village_normal": {
+      "toluene": 4,
+      "benzene": 2
+    },
+    "village_plume": {
+      "toluene": 30,
+      "benzene": 14
+    },
+    "carbon_P0": {
+      "toluene": 179,
+      "benzene": 45
+    },
+    "carbon_P1": {
+      "toluene": 3,
+      "benzene": 90
+    }
+  },
+  "steps": [
+    {
+      "id": "intro",
+      "n": 0,
+      "chapter": "Start",
+      "title_en": "MISBAR — what the stack test does not see",
+      "title_ar": "مِسبار — ما لا يراه اختبار المدخنة",
+      "caption_en": "A guided simulation. No physical device is connected; the plant, the permit values and every machine are illustrative.",
+      "caption_ar": "جولة محاكاة موجَّهة. لا يوجد جهاز فعلي متصل، والمصنع وقيم التصريح وكل الأجهزة توضيحية.",
+      "focus": "title card over a slow aerial orbit of the whole site",
+      "visuals": [
+        "Large bilingual title card",
+        "Colour legend: toluene = blue, benzene = red, clean air = white"
+      ]
+    },
+    {
+      "id": "overview",
+      "n": 1,
+      "chapter": "Site",
+      "title_en": "The site",
+      "title_ar": "الموقع",
+      "caption_en": "Second Industrial City, Dammam (MODON) — Eastern Province: a fenced paint plant with an activated-carbon filter, a fan and a 25 m stack, and homes downwind.",
+      "caption_ar": "المدينة الصناعية الثانية بالدمام (مدن) — المنطقة الشرقية: مصنع دهانات داخل سور، فيه فلتر كربون نشط ومروحة ومدخنة بارتفاع 25 مترًا، وبيوت في اتجاه الرياح.",
+      "focus": "high aerial 3/4 view showing factory, PCO line, analyser shelter, village, ETMA office; wind arrow on ground",
+      "visuals": [
+        "Floating labels on each place",
+        "Animated wind arrow",
+        "Small 'not to scale' note"
+      ]
+    },
+    {
+      "visuals": [],
+      "focus": "permit board at the plant gate",
+      "id": "permit",
+      "chapter": "Permit",
+      "title_en": "The environmental permit",
+      "title_ar": "التصريح البيئي",
+      "caption_en": "The plant operates under an environmental permit from the National Center for Environmental Compliance (NCEC). It caps volatile organic compounds (VOC) at the stack, and compliance is shown by periodic stack tests.",
+      "caption_ar": "يعمل المصنع بتصريح بيئي من المركز الوطني للرقابة على الالتزام البيئي، يحدد سقفًا للمركبات العضوية المتطايرة (VOC) في المدخنة، ويُثبت الالتزام باختبارات دورية للمدخنة.",
+      "n": 2
+    },
+    {
+      "id": "factory",
+      "n": 3,
+      "chapter": "Factory",
+      "title_en": "Paint plant",
+      "title_ar": "مصنع الدهانات",
+      "caption_en": "Toluene is the main solvent blended into paint. Extraction hoods pull its vapour from the mixing vessels into the exhaust duct.",
+      "caption_ar": "التولوين مذيب أساسي يُمزج في الدهانات، وتسحب أغطية الشفط أبخرته من الخلاطات إلى أنبوب العادم.",
+      "focus": "plant interior: mixing vessels, hoods, ducts merging to the main exhaust",
+      "visuals": [
+        "Agitators turning",
+        "Blue particles rising into hoods and flowing into the duct",
+        "Toluene storage tank outside with flammable symbol"
+      ],
+      "hotspots": [
+        {
+          "label_en": "Toluene",
+          "label_ar": "التولوين",
+          "text_en": "C₇H₈ — an aromatic solvent: a benzene ring with one methyl (CH₃) group.",
+          "text_ar": "C₇H₈ — مذيب عطري: حلقة بنزين مع مجموعة ميثيل (CH₃) واحدة."
+        }
+      ]
+    },
+    {
+      "visuals": [],
+      "focus": "wide view of hoods, duct, carbon filter, fan and stack, labelled",
+      "id": "line_b",
+      "chapter": "Treatment",
+      "title_en": "The treatment line",
+      "title_ar": "خط المعالجة",
+      "caption_en": "Extraction hoods → activated-carbon filter → fan → stack. This is the line the permit covers.",
+      "caption_ar": "أغطية الشفط ← فلتر الكربون النشط ← المروحة ← المدخنة. هذا هو الخط الذي يغطيه التصريح.",
+      "n": 4
+    },
+    {
+      "id": "carbon",
+      "chapter": "Carbon",
+      "title_en": "The treatment: activated carbon",
+      "title_ar": "المعالجة: فلتر الكربون النشط",
+      "caption_en": "The exhaust goes through an activated-carbon filter. While the carbon is fresh it holds both gases — toluene (blue) and benzene (red) — and clean air leaves.",
+      "caption_ar": "يمر العادم عبر فلتر كربون نشط. ما دام الكربون جديدًا يمسك الغازين — التولوين (أزرق) والبنزين (أحمر) — ويخرج هواء نظيف.",
+      "focus": "carbon filter cutaway",
+      "visuals": [
+        "Adsorption"
+      ],
+      "n": 5
+    },
+    {
+      "id": "rollup",
+      "chapter": "Carbon",
+      "title_en": "Roll-up: the filter releases benzene",
+      "title_ar": "Roll-up: الفلتر يُطلق البنزين",
+      "caption_en": "Toluene sticks to carbon more strongly than benzene. As the carbon fills up, toluene pushes the stored benzene out — benzene after the filter can exceed benzene before it, while toluene still looks removed.",
+      "caption_ar": "التولوين يلتصق بالكربون أقوى من البنزين. ومع امتلاء الكربون يطرد التولوين البنزين المخزّن — فيصبح البنزين بعد الفلتر أعلى منه قبله، بينما يبدو التولوين مُزالًا.",
+      "focus": "carbon filter saturating, benzene released",
+      "visuals": [
+        "Saturation gauge"
+      ],
+      "show_readings": [
+        "carbon_P0",
+        "carbon_P1"
+      ],
+      "n": 6
+    },
+    {
+      "visuals": [],
+      "focus": "lab technician on the stack platform with a probe, lab van below",
+      "id": "stack_test",
+      "chapter": "Compliance",
+      "title_en": "The stack test: one snapshot",
+      "title_ar": "اختبار المدخنة: لقطة واحدة",
+      "caption_en": "An accredited lab measures total VOC at the stack for about an hour. The carbon is still fairly fresh that day: 11 mg/m³, under the limit. “Pass” — until the next test.",
+      "caption_ar": "يأتي مختبر معتمد ويقيس مجموع VOC في المدخنة لساعة تقريبًا. الكربون يومها ما زال جديدًا نسبيًا: ⁦11 mg/m³⁩، أقل من الحد. «ناجح» — حتى الاختبار القادم.",
+      "n": 7
+    },
+    {
+      "id": "p0",
+      "n": 8,
+      "chapter": "Treatment",
+      "title_en": "P0 — air before the filter",
+      "title_ar": "P0 — الهواء قبل الفلتر",
+      "caption_en": "A probe inside the duct and a small sample pump draw a steady stream of air from before the carbon filter into its own line to the sensor.",
+      "caption_ar": "مسبار داخل الأنبوب ومضخة عينة صغيرة يسحبان تيارًا ثابتًا من الهواء قبل فلتر الكربون إلى خط خاص به يصل إلى الحساس.",
+      "focus": "P0 sampling station",
+      "visuals": [
+        "Air drawn into the probe"
+      ],
+      "show_readings": [
+        "carbon_P0"
+      ]
+    },
+    {
+      "id": "p1",
+      "n": 9,
+      "chapter": "Treatment",
+      "title_en": "P1 — air after the filter",
+      "title_ar": "P1 — الهواء بعد الفلتر",
+      "caption_en": "A second probe and pump sample the air leaving the filter through a separate line. Comparing P1 with P0 shows what the filter really releases.",
+      "caption_ar": "مسبار ومضخة ثانيان يأخذان عينة من الهواء الخارج من الفلتر عبر خط منفصل. ومقارنة P1 بـP0 تكشف ما يُطلقه الفلتر فعلًا.",
+      "focus": "P1 sampling station",
+      "visuals": [
+        "Air drawn into the probe"
+      ],
+      "show_readings": [
+        "carbon_P0",
+        "carbon_P1"
+      ]
+    },
+    {
+      "id": "sampling",
+      "n": 10,
+      "chapter": "Sensor",
+      "title_en": "Every 5 minutes, not once",
+      "title_ar": "كل 5 دقائق، لا مرة واحدة",
+      "caption_en": "MISBAR samples before (P0) and after (P1) the filter around the clock. The selector valve sends each line in turn to the sensor — one cycle about every 5 minutes.",
+      "caption_ar": "مِسبار يسحب عينات قبل الفلتر (P0) وبعده (P1) على مدار الساعة، وصمام الاختيار يرسل كل خط بدوره إلى الحساس — دورة كل 5 دقائق تقريبًا.",
+      "focus": "sample tubes from P0 and P1 to the analyser shelter; valve alternates P0 -> P1",
+      "visuals": [
+        "Pulses travel along the tubes",
+        "Valve indicator switches"
+      ],
+      "show_readings": [
+        "carbon_P0",
+        "carbon_P1"
+      ]
+    },
+    {
+      "id": "sensor_overview",
+      "n": 11,
+      "chapter": "Sensor",
+      "title_en": "The KAUST laser BTEX sensor",
+      "title_ar": "حساس BTEX الليزري من كاوست",
+      "caption_en": "The laser sensor, based on KAUST and Saudi Aramco research (Mhanna et al., 2024), reports benzene and toluene separately for every sample. Illustrative model.",
+      "caption_ar": "حساس الليزر المبني على بحث كاوست وأرامكو السعودية (Mhanna وزملاؤه، 2024) يقيس البنزين والتولوين كلًّا على حدة في كل عينة. نموذج توضيحي.",
+      "focus": "analyser cabinet door opens; optical breadboard with all parts labelled",
+      "visuals": [
+        "Hero device #2",
+        "Labels: interband cascade laser 3.29 µm; alignment laser; mirrors; 5 cm optical cell; focusing lens; photodetector; PicoScope; computer with DNN"
+      ]
+    },
+    {
+      "id": "gateway",
+      "chapter": "Data",
+      "title_en": "From the sensor to the laptop",
+      "title_ar": "من الحساس إلى الحاسوب",
+      "caption_en": "Each reading is stamped with its time and sampling point and passes through the gateway to the MISBAR laptop in the same room — and on, encrypted, to the MISBAR server.",
+      "caption_ar": "كل قراءة تُختم بالوقت ونقطة السحب، وتمر عبر البوابة إلى حاسوب مِسبار في الغرفة نفسها، ثم تُرسل مشفّرة إلى خادم مِسبار.",
+      "focus": "sensor computer -> gateway -> laptop, data packets",
+      "visuals": [
+        "Data packets along the cable",
+        "Wireless pulses from the gateway"
+      ],
+      "n": 12
+    },
+    {
+      "id": "laptop",
+      "chapter": "MISBAR",
+      "title_en": "MISBAR on the laptop",
+      "title_ar": "مِسبار على الحاسوب",
+      "caption_en": "The MISBAR prototype receives every cycle and checks it in four steps: quality, comparison, interpretation and persistence.",
+      "caption_ar": "النموذج الأولي لمِسبار يستلم كل دورة ويفحصها بأربع خطوات: الجودة، والمقارنة، والتفسير، والتكرار.",
+      "focus": "close on the laptop screen",
+      "visuals": [
+        "Placeholder dashboard on the laptop"
+      ],
+      "n": 13
+    },
+    {
+      "id": "dashboard",
+      "chapter": "MISBAR",
+      "title_en": "The verdict: the filter is releasing benzene",
+      "title_ar": "الحكم: الفلتر يُطلق البنزين",
+      "caption_en": "Toluene removal looks perfect (98.3%), but benzene after the filter rose from 45 to 90 ppb for 3 cycles in a row: red alert, and a case opens for the plant and ETMA at the same moment.",
+      "caption_ar": "إزالة التولوين تبدو ممتازة (98.3%)، لكن البنزين بعد الفلتر ارتفع من 45 إلى 90 جزءًا في المليار لثلاث دورات متتالية: إنذار أحمر، وتُفتح حالة للمصنع وجمعية ETMA في اللحظة نفسها.",
+      "focus": "MISBAR placeholder interface",
+      "visuals": [
+        "Placeholder dashboard"
+      ],
+      "n": 14
+    },
+    {
+      "visuals": [],
+      "focus": "timeline: lab test dot vs MISBAR 5-minute readings",
+      "id": "compare",
+      "chapter": "Compliance",
+      "title_en": "One snapshot vs every 5 minutes",
+      "title_ar": "لقطة واحدة مقابل كل 5 دقائق",
+      "caption_en": "The lab test passed on its day. Six weeks later the carbon began releasing benzene — with no test scheduled for months. MISBAR caught it within 15 minutes (3 cycles).",
+      "caption_ar": "اختبار المختبر نجح في يومه. بعد ستة أسابيع بدأ الكربون يُطلق البنزين — ولا اختبار قبل أشهر. مِسبار كشف ذلك خلال 15 دقيقة (3 دورات).",
+      "n": 15
+    }
+  ]
+}
