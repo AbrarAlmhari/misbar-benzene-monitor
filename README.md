@@ -48,7 +48,7 @@ An interactive 3D model of a paint plant shows the whole chain: the carbon filte
 
 <p align="center"><img src="docs/3d-walkthrough.gif" alt="MISBAR 3D walkthrough preview" width="720"></p>
 
-- **Try it in the browser:** [full walkthrough](https://<your-username>.github.io/misbar-benzene-monitor/) · [scenario A: the people around the plant](https://<your-username>.github.io/misbar-benzene-monitor/?scenario=a) · [scenario B: what the stack test misses](https://<your-username>.github.io/misbar-benzene-monitor/?scenario=b)
+- **Try it in the browser:** [full walkthrough](https://AbrarAlmhari.github.io/misbar-benzene-monitor/) · [scenario A: the people around the plant](https://AbrarAlmhari.github.io/misbar-benzene-monitor/?scenario=a) · [scenario B: what the stack test misses](https://AbrarAlmhari.github.io/misbar-benzene-monitor/?scenario=b)
 - **Full recordings (1080p):** in the [releases](../../releases)
 - **Source:** [`simulation-3d/`](simulation-3d) (React, Three.js, Vite)
 
@@ -116,7 +116,7 @@ Anomaly detection, 40 injected anomalies of each type in real 2025 data: MISBAR 
 Requires Python 3.11 or newer.
 
 ```bash
-git clone https://github.com/<your-username>/misbar-benzene-monitor.git
+git clone https://github.com/AbrarAlmhari/misbar-benzene-monitor.git
 cd misbar-benzene-monitor
 ```
 
